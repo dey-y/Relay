@@ -316,7 +316,7 @@ mod tests {
             chat_side: "left".to_string(),
             chat_width: 380,
             chat_collapsed: true,
-            vault_path: "/home/dey/Workspace/MyVault".to_string(),
+            vault_path: "/workspace/MyVault".to_string(),
         };
 
         let serialized = serialize_toml(&input);

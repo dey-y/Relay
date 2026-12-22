@@ -150,7 +150,7 @@ export class RelayState {
   defaultDirector = $state<'agy' | 'codex'>('agy');
   defaultPermission = $state<PermissionMode>('ask');
   maxHops = $state<number>(8);
-  vaultPath = $state<string>('/home/dey/Workspace/MyVault');
+  vaultPath = $state<string>('~/Workspace/MyVault');
   configPath = $state<string>('~/.config/relay/config.toml');
   configSavedAt = $state<string | null>(null);
 
@@ -417,7 +417,7 @@ export class RelayState {
   }
 
   createTab(preset: TabPreset = 'empty', cwd?: string): WorkspaceTab {
-    const resolvedCwd = (cwd && cwd.trim()) || this.activeTab?.cwd || this.initialCwd || '/home/dey';
+    const resolvedCwd = (cwd && cwd.trim()) || this.activeTab?.cwd || this.initialCwd || '~';
     const permission = this.defaultPermission;
     const director = this.defaultDirector;
 

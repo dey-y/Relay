@@ -549,10 +549,10 @@ mod tests {
 
     #[test]
     fn display_cwd_shows_relative_subfolder() {
-        let root = Path::new("/home/dey/Workspace/Proyectos/relay");
+        let root = Path::new("/workspace/projects/relay");
         assert_eq!(format_display_cwd(root, root), "relay/");
         assert_eq!(
-            format_display_cwd(Path::new("/home/dey/Workspace/Proyectos/relay/src-tauri"), root),
+            format_display_cwd(Path::new("/workspace/projects/relay/src-tauri"), root),
             "src-tauri/"
         );
     }

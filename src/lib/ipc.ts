@@ -31,7 +31,7 @@ export function isTauriRuntime(): boolean {
 
 export async function getInitialCwd(): Promise<string> {
   if (!isTauriRuntime()) {
-    return '/home/dey/Workspace/Proyectos/relay';
+    return '~/Workspace/Proyectos/relay';
   }
   return invoke<string>('get_initial_cwd');
 }
@@ -64,7 +64,7 @@ export async function spawnPty(params: {
   if (!isTauriRuntime()) {
     return {
       pty_id: `mock-${params.kind}-${Math.random().toString(36).slice(2, 8)}`,
-      cwd: params.cwd ?? '/home/dey/Workspace/Proyectos/relay',
+      cwd: params.cwd ?? '~/Workspace/Proyectos/relay',
       display_cwd: 'relay/',
     };
   }
@@ -228,7 +228,7 @@ export async function loadConfig(): Promise<LoadedConfig> {
         chat_side: 'right',
         chat_width: 310,
         chat_collapsed: false,
-        vault_path: '/home/dey/Workspace/MyVault',
+        vault_path: '~/Workspace/MyVault',
       },
     };
   }

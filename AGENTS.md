@@ -1,7 +1,7 @@
 # AGENTS.md — Relay (Reglas del repositorio)
 
 ## Fuente Única de Verdad (SSOT)
-- Toda la documentación viva del proyecto (arquitectura, diseño UI/UX v3, ADRs, roadmap y estado actual) vive exclusivamente en `/home/dey/Workspace/MyVault/01_Proyectos/Relay/`.
+- Toda la documentación viva del proyecto (arquitectura, diseño UI/UX v3, ADRs, roadmap y estado actual) vive exclusivamente en `~/Workspace/MyVault/01_Proyectos/Relay/`.
 - **No crear** carpetas `docs/`, planes ni diarios paralelos dentro de este repositorio.
 - **No guardar** trazas crudas ni sesiones dentro del repo; pertenecen a `~/.local/share/relay/sessions/`.
 

@@ -219,7 +219,7 @@
             class="path-input"
             value={vaultPath}
             onchange={(e) => onVaultPathChange((e.currentTarget as HTMLInputElement).value)}
-            placeholder="/home/dey/Workspace/MyVault"
+            placeholder="~/Workspace/MyVault"
             spellcheck="false"
           />
           <button type="button" class="browse-btn" onclick={() => void handleBrowseVault()}>
