@@ -1,0 +1,286 @@
+<script lang="ts">
+  import { onDestroy, onMount } from 'svelte';
+  import IconRail from './components/IconRail.svelte';
+  import PlaceholderView from './components/PlaceholderView.svelte';
+  import QuickPanelModal from './components/QuickPanelModal.svelte';
+  import SettingsView from './components/SettingsView.svelte';
+  import TopBar from './components/TopBar.svelte';
+  import WorkspaceView from './components/WorkspaceView.svelte';
+  import {
+    getAgentDefaults,
+    getCaelestiaScheme,
+    getInitialCwd,
+    onAgentEvent,
+    onCaelestiaSchemeChanged,
+    onPtyCommands,
+    onPtyCwd,
+    onPtyExit,
+  } from './lib/ipc';
+  import { RelayState } from './lib/state.svelte';
+
+  const appState = new RelayState();
+  let quickPanelOpen = $state(false);
+
+  let unlisteners: (() => void)[] = [];
+
+  onMount(async () => {
+    const [scheme, initialCwd, defaults] = await Promise.all([
+      getCaelestiaScheme(),
+      getInitialCwd(),
+      getAgentDefaults(),
+    ]);
+    appState.initialCwd = initialCwd;
+    appState.agentDefaults = defaults;
+    appState.setScheme(scheme, true);
+
+    if (appState.tabs.length === 0) {
+      appState.createTab('empty', initialCwd);
+    }
+
+    const [unScheme, unExit, unCwd, unCmds, unAgent] = await Promise.all([
+      onCaelestiaSchemeChanged((next) => appState.setScheme(next)),
+      onPtyExit(({ pty_id }) => appState.markPtyExited(pty_id)),
+      onPtyCwd(({ pty_id, cwd, display_cwd }) => appState.updatePtyCwd(pty_id, cwd, display_cwd)),
+      onPtyCommands(({ pty_id, commands }) => appState.updatePtyCommands(pty_id, commands)),
+      onAgentEvent((ev) => appState.handleAgentEvent(ev)),
+    ]);
+
+    unlisteners = [unScheme, unExit, unCwd, unCmds, unAgent];
+  });
+
+  onDestroy(() => {
+    for (const un of unlisteners) un();
+  });
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    const activeTab = appState.activeTab;
+
+    // Ctrl+N: quick deploy panel palette (agy / codex / fish / dual / new tab)
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'n') {
+      e.preventDefault();
+      quickPanelOpen = !quickPanelOpen;
+      return;
+    }
+
+    if (quickPanelOpen) return;
+
+    // Ctrl+B: toggle Chat panel
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      appState.toggleChatCollapsed();
+      return;
+    }
+
+    // Ctrl+= / Ctrl+-: quick terminal font zoom
+    if (e.ctrlKey && !e.altKey && (e.key === '=' || e.key === '+')) {
+      e.preventDefault();
+      appState.setTerminalFontSize(appState.terminalFontSize + 1);
+      return;
+    }
+    if (e.ctrlKey && !e.altKey && e.key === '-') {
+      e.preventDefault();
+      appState.setTerminalFontSize(appState.terminalFontSize - 1);
+      return;
+    }
+
+    if (!activeTab || appState.activeSection !== 'work') return;
+
+    // Alt+1..9: jump straight to pane 1..9
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key >= '1' && e.key <= '9') {
+      const idx = parseInt(e.key, 10) - 1;
+      if (idx < activeTab.terminals.length) {
+        e.preventDefault();
+        appState.selectSlotByIndex(activeTab.id, idx);
+      }
+      return;
+    }
+
+    // Alt+ArrowLeft / Alt+ArrowRight: cycle panes
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft') {
+      if (activeTab.terminals.length > 1) {
+        e.preventDefault();
+        appState.cycleSlot(activeTab.id, -1);
+      }
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowRight') {
+      if (activeTab.terminals.length > 1) {
+        e.preventDefault();
+        appState.cycleSlot(activeTab.id, 1);
+      }
+      return;
+    }
+
+    // Ctrl+Tab / Ctrl+Shift+Tab: cycle panes
+    if (e.ctrlKey && !e.altKey && e.key === 'Tab') {
+      if (activeTab.terminals.length > 1) {
+        e.preventDefault();
+        appState.cycleSlot(activeTab.id, e.shiftKey ? -1 : 1);
+      }
+      return;
+    }
+
+    // Alt+Z: toggle maximize active tile in current tab
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'z') {
+      if (activeTab.terminals.length >= 2) {
+        e.preventDefault();
+        appState.toggleMaximizeSlot(activeTab.id);
+      }
+    }
+  }
+</script>
+
+<svelte:window onkeydown={handleWindowKeydown} />
+
+<div class="relay-shell">
+  <IconRail
+    activeSection={appState.activeSection}
+    onSelect={(section) => (appState.activeSection = section)}
+  />
+
+  <div class="main-column">
+    <TopBar
+      tabs={appState.tabs}
+      activeTabId={appState.activeTabId}
+      activeTab={appState.activeTab}
+      defaultCwd={appState.initialCwd}
+      chatCollapsed={appState.chatCollapsed}
+      onSelectTab={(id) => {
+        appState.activeTabId = id;
+        appState.activeSection = 'work';
+      }}
+      onCreateTab={(preset, cwd) => appState.createTab(preset, cwd)}
+      onCloseTab={(id) => void appState.closeTab(id)}
+      onAddPanelToActiveTab={(kind) => {
+        if (appState.activeTab) {
+          appState.addTerminalToTab(appState.activeTab.id, kind);
+          appState.activeSection = 'work';
+        }
+      }}
+      onSetDirector={(tabId, dir) => appState.setTabDirector(tabId, dir)}
+      onTogglePause={(tabId) => appState.togglePauseDual(tabId)}
+      onToggleChat={() => appState.toggleChatCollapsed()}
+      onOpenSection={(section) => (appState.activeSection = section)}
+    />
+
+    <main class="stage">
+      <!-- Keep all tab workspaces mounted (hidden via CSS) so live PTYs and xterm scrollback never reset -->
+      {#each appState.tabs as tab (tab.id)}
+        <WorkspaceView
+          {tab}
+          targetSlot={appState.getDefaultTargetSlot(tab)}
+          agentDefaults={appState.agentDefaults}
+          visible={appState.activeSection === 'work' && appState.activeTabId === tab.id}
+          scheme={appState.scheme}
+          fontSize={appState.terminalFontSize}
+          chatView={appState.activeChatView}
+          chatSide={appState.chatSide}
+          chatWidth={appState.chatWidth}
+          chatCollapsed={appState.chatCollapsed}
+          onChangeChatView={(view) => (appState.activeChatView = view)}
+          onSetChatSide={(side) => appState.setChatSide(side)}
+          onToggleChatSide={() => appState.toggleChatSide()}
+          onToggleChatCollapsed={() => appState.toggleChatCollapsed()}
+          onSetChatWidth={(w) => appState.setChatWidth(w)}
+          onSetTabCwd={(cwd) => appState.setTabCwd(tab.id, cwd)}
+          onAddTerminal={(kind) => appState.addTerminalToTab(tab.id, kind)}
+          onAddDual={() => appState.addDualToTab(tab.id)}
+          onRemoveTerminal={(slotId) => void appState.removeTerminalFromTab(tab.id, slotId)}
+          onSelectSlot={(slotId) => appState.selectSlot(tab.id, slotId)}
+          onCycleSlot={() => appState.cycleSlot(tab.id, 1)}
+          onMoveSlotInLayout={(sourceId, targetId, zone) =>
+            appState.moveSlotInLayout(tab.id, sourceId, targetId, zone)}
+          onSelectSlotModelEffort={(slotId, modelId, modelLabel, effort) =>
+            appState.setSlotModelAndEffort(tab.id, slotId, modelId, modelLabel, effort)}
+          onToggleMaximizeSlot={(slotId) => appState.toggleMaximizeSlot(tab.id, slotId)}
+          onSetPermission={(mode) => appState.setTabPermission(tab.id, mode)}
+          onClearFinishedCommands={() => appState.clearFinishedCommands(tab.id)}
+          onSendPrompt={(text) => appState.sendChatPrompt(tab.id, text)}
+          onCancelSlotTurn={(slotId) => void appState.cancelSlotTurn(tab.id, slotId)}
+          onRetryAutonomous={(slotId, prompt) =>
+            void appState.retryTurnAutonomous(tab.id, slotId, prompt)}
+          onSlotSpawned={(slotId, ptyId, cwd, displayCwd) =>
+            appState.markSlotSpawned(tab.id, slotId, ptyId, cwd, displayCwd)}
+          onSlotError={(slotId, err) => appState.markSlotError(tab.id, slotId, err)}
+          onRestartSlot={(slotId) => appState.restartSlot(tab.id, slotId)}
+        />
+      {/each}
+
+      {#if appState.activeSection === 'settings'}
+        <SettingsView
+          scheme={appState.scheme}
+          windowOpacity={appState.windowOpacity}
+          caelestiaSync={appState.caelestiaSync}
+          terminalFontSize={appState.terminalFontSize}
+          defaultDirector={appState.defaultDirector}
+          defaultPermission={appState.defaultPermission}
+          onOpacityChange={(val) => appState.setWindowOpacity(val)}
+          onCaelestiaSyncChange={async (enabled) => {
+            appState.setCaelestiaSync(enabled);
+            if (enabled) {
+              const latest = await getCaelestiaScheme();
+              appState.setScheme(latest, true);
+            }
+          }}
+          onFontSizeChange={(size) => appState.setTerminalFontSize(size)}
+          onDirectorChange={(dir) => appState.setDefaultDirector(dir)}
+          onPermissionChange={(perm) => appState.setDefaultPermission(perm)}
+        />
+      {:else if appState.activeSection !== 'work'}
+        <PlaceholderView
+          section={appState.activeSection}
+          onBackToWork={() => (appState.activeSection = 'work')}
+        />
+      {/if}
+    </main>
+  </div>
+</div>
+
+<QuickPanelModal
+  open={quickPanelOpen}
+  onClose={() => (quickPanelOpen = false)}
+  onAddPanel={(kind) => {
+    if (appState.activeTab) {
+      appState.addTerminalToTab(appState.activeTab.id, kind);
+      appState.activeSection = 'work';
+    }
+  }}
+  onAddDual={() => {
+    if (appState.activeTab) {
+      appState.addDualToTab(appState.activeTab.id);
+      appState.activeSection = 'work';
+    }
+  }}
+  onNewTab={() => appState.createTab('empty')}
+/>
+
+<style>
+  .relay-shell {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: row;
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+
+  .main-column {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .stage {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    position: relative;
+    overflow: hidden;
+  }
+</style>

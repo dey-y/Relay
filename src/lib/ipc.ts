@@ -1,0 +1,210 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { open } from '@tauri-apps/plugin-dialog';
+import { FALLBACK_SCHEME } from './caelestia';
+import type {
+  AgentDefaults,
+  AgentKind,
+  AgentStreamEvent,
+  CaelestiaScheme,
+  CompletionResponse,
+  LiveCommandPayload,
+  PermissionMode,
+  SpawnedPty,
+} from './types';
+
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+export async function getInitialCwd(): Promise<string> {
+  if (!isTauriRuntime()) {
+    return '/home/dey/Workspace/Proyectos/relay';
+  }
+  return invoke<string>('get_initial_cwd');
+}
+
+export async function getCaelestiaScheme(): Promise<CaelestiaScheme> {
+  if (!isTauriRuntime()) {
+    return FALLBACK_SCHEME;
+  }
+  return invoke<CaelestiaScheme>('get_caelestia_scheme');
+}
+
+export async function onCaelestiaSchemeChanged(
+  handler: (scheme: CaelestiaScheme) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) {
+    return () => {};
+  }
+  return listen<CaelestiaScheme>('caelestia:scheme-changed', (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function spawnPty(params: {
+  kind: AgentKind;
+  permission: PermissionMode;
+  cwd?: string;
+  cols: number;
+  rows: number;
+}): Promise<SpawnedPty> {
+  if (!isTauriRuntime()) {
+    return {
+      pty_id: `mock-${params.kind}-${Math.random().toString(36).slice(2, 8)}`,
+      cwd: params.cwd ?? '/home/dey/Workspace/Proyectos/relay',
+      display_cwd: 'relay/',
+    };
+  }
+  return invoke<SpawnedPty>('spawn_pty', {
+    kind: params.kind,
+    permission: params.permission,
+    cwd: params.cwd ?? null,
+    cols: params.cols,
+    rows: params.rows,
+  });
+}
+
+export async function writePty(ptyId: string, data: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('write_pty', { ptyId, data });
+}
+
+export async function sendPrompt(ptyId: string, prompt: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('send_prompt', { ptyId, prompt });
+}
+
+export async function resizePty(ptyId: string, cols: number, rows: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('resize_pty', { ptyId, cols, rows });
+}
+
+export async function killPty(ptyId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('kill_pty', { ptyId });
+}
+
+export async function completeInput(
+  kind: AgentKind,
+  cwd: string,
+  input: string,
+): Promise<CompletionResponse> {
+  if (!isTauriRuntime()) {
+    return { replacement_start: 0, items: [] };
+  }
+  return invoke<CompletionResponse>('complete_input', { kind, cwd, input });
+}
+
+export async function getAgentDefaults(): Promise<AgentDefaults> {
+  if (!isTauriRuntime()) {
+    return {
+      agy_model: 'gemini-4-neon-medium',
+      agy_model_label: 'Gemini Neon',
+      agy_effort: 'medium',
+      agy_models: [
+        { id: 'gemini-4-neon-low', label: 'Gemini Neon', effort: 'low' },
+        { id: 'gemini-4-neon-medium', label: 'Gemini Neon', effort: 'medium' },
+        { id: 'gemini-4-neon-high', label: 'Gemini Neon', effort: 'high' },
+      ],
+      codex_model: 'gpt-5.6-luna',
+      codex_effort: 'medium',
+      codex_models: [{ id: 'gpt-5.6-luna', label: 'gpt-5.6-luna', effort: null }],
+    };
+  }
+  return invoke<AgentDefaults>('get_agent_defaults');
+}
+
+export async function runAgentTurn(params: {
+  slotId: string;
+  kind: AgentKind;
+  permission: PermissionMode;
+  cwd: string;
+  sessionId: string | null;
+  model: string | null;
+  effort: string | null;
+  prompt: string;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('run_agent_turn', {
+    slotId: params.slotId,
+    kind: params.kind,
+    permission: params.permission,
+    cwd: params.cwd,
+    sessionId: params.sessionId,
+    model: params.model,
+    effort: params.effort,
+    prompt: params.prompt,
+  });
+}
+
+export async function cancelAgentTurn(slotId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('cancel_agent_turn', { slotId });
+}
+
+export async function onAgentEvent(
+  handler: (event: AgentStreamEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<AgentStreamEvent>('agent:event', (e) => handler(e.payload));
+}
+
+export async function onPtyData(
+  handler: (payload: { pty_id: string; data: string }) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ pty_id: string; data: string }>('pty:data', (e) => handler(e.payload));
+}
+
+export async function onPtyExit(
+  handler: (payload: { pty_id: string }) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ pty_id: string }>('pty:exit', (e) => handler(e.payload));
+}
+
+export async function onPtyCwd(
+  handler: (payload: { pty_id: string; cwd: string; display_cwd: string }) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ pty_id: string; cwd: string; display_cwd: string }>('pty:cwd', (e) =>
+    handler(e.payload),
+  );
+}
+
+export async function onPtyCommands(
+  handler: (payload: { pty_id: string; commands: LiveCommandPayload[] }) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<{ pty_id: string; commands: LiveCommandPayload[] }>('pty:commands', (e) =>
+    handler(e.payload),
+  );
+}
+
+export async function pickFolder(defaultPath?: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const selected = await open({
+    directory: true,
+    multiple: false,
+    defaultPath,
+    title: 'Seleccionar carpeta de trabajo',
+  });
+  return typeof selected === 'string' ? selected : null;
+}
+
+export async function minimizeWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await getCurrentWindow().minimize();
+}
+
+export async function toggleMaximizeWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await getCurrentWindow().toggleMaximize();
+}
+
+export async function closeWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await getCurrentWindow().close();
+}
