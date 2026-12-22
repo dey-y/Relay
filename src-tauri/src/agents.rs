@@ -1,4 +1,5 @@
 use crate::adapters::{AgentKind, PermissionMode};
+use crate::quotas;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -6,9 +7,10 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 #[derive(Debug, Clone, Serialize)]
@@ -255,12 +257,24 @@ pub enum AgentStreamEvent {
         exit_code: Option<i32>,
         duration_ms: Option<u64>,
     },
+    Usage {
+        slot_id: String,
+        input_tokens: u64,
+        cached_tokens: u64,
+        output_tokens: u64,
+        thinking_tokens: u64,
+        total_tokens: u64,
+        cumulative: bool,
+    },
     Done {
         slot_id: String,
         final_text: Option<String>,
         denied_actions: Vec<String>,
         input_tokens: Option<u64>,
+        cached_tokens: Option<u64>,
         output_tokens: Option<u64>,
+        thinking_tokens: Option<u64>,
+        total_tokens: Option<u64>,
         duration_ms: u64,
     },
     Error {
@@ -337,8 +351,81 @@ impl AgentRunner {
             .map(|n| format!("{n}/"))
             .unwrap_or_else(|| "./".to_string());
 
+        let initial_session_id = session_id.clone();
+
         thread::spawn(move || {
             let started = Instant::now();
+
+            // Live Codex rollout token tailer while turn is running
+            let stop_watcher = Arc::new(AtomicBool::new(false));
+            let shared_thread_id: Arc<Mutex<Option<String>>> =
+                Arc::new(Mutex::new(initial_session_id.clone()));
+
+            let codex_watcher = if kind == AgentKind::Codex {
+                let stop_flag = Arc::clone(&stop_watcher);
+                let tid_ref = Arc::clone(&shared_thread_id);
+                let app_w = app.clone();
+                let slot_w = slot_id.clone();
+                let initial_baseline = initial_session_id
+                    .as_deref()
+                    .and_then(quotas::read_codex_thread_live_usage);
+
+                Some(thread::spawn(move || {
+                    let mut baseline = initial_baseline;
+                    let mut last_emitted_total: u64 = 0;
+
+                    while !stop_flag.load(Ordering::Relaxed) {
+                        thread::sleep(Duration::from_millis(550));
+                        if stop_flag.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let tid = tid_ref.lock().ok().and_then(|g| g.clone());
+                        let Some(tid) = tid else {
+                            continue;
+                        };
+                        let Some(cur) = quotas::read_codex_thread_live_usage(&tid) else {
+                            continue;
+                        };
+                        let (base_in, base_cached, base_out, base_reason, base_tot) =
+                            if let Some(ref b) = baseline {
+                                (
+                                    b.input_tokens,
+                                    b.cached_input_tokens,
+                                    b.output_tokens,
+                                    b.reasoning_output_tokens,
+                                    b.total_tokens,
+                                )
+                            } else {
+                                (0, 0, 0, 0, 0)
+                            };
+                        let d_in = cur.input_tokens.saturating_sub(base_in);
+                        let d_cached = cur.cached_input_tokens.saturating_sub(base_cached);
+                        let d_out = cur.output_tokens.saturating_sub(base_out);
+                        let d_reason = cur.reasoning_output_tokens.saturating_sub(base_reason);
+                        let d_tot = cur.total_tokens.saturating_sub(base_tot).max(d_in + d_out);
+
+                        if d_tot > last_emitted_total {
+                            last_emitted_total = d_tot;
+                            let _ = app_w.emit(
+                                "agent:event",
+                                AgentStreamEvent::Usage {
+                                    slot_id: slot_w.clone(),
+                                    input_tokens: d_in,
+                                    cached_tokens: d_cached,
+                                    output_tokens: d_out,
+                                    thinking_tokens: d_reason,
+                                    total_tokens: d_tot,
+                                    cumulative: true,
+                                },
+                            );
+                        } else if baseline.is_none() && cur.total_tokens == 0 {
+                            baseline = Some(cur);
+                        }
+                    }
+                }))
+            } else {
+                None
+            };
 
             // Drain stderr on a helper thread so the child never blocks on a full stderr pipe
             let stderr_handle = stderr.map(|err_pipe| {
@@ -357,7 +444,8 @@ impl AgentRunner {
             let reader = BufReader::new(stdout);
             let mut saw_done = false;
             let mut saw_text = false;
-            let mut last_usage: (Option<u64>, Option<u64>) = (None, None);
+            let mut last_usage: (Option<u64>, Option<u64>, Option<u64>, Option<u64>, Option<u64>) =
+                (None, None, None, None, None);
 
             for line in reader.lines().map_while(Result::ok) {
                 let trimmed = line.trim();
@@ -376,21 +464,55 @@ impl AgentRunner {
 
                 for ev in events {
                     match &ev {
+                        AgentStreamEvent::Session { session_id: sid, .. } => {
+                            if let Ok(mut g) = shared_thread_id.lock() {
+                                *g = Some(sid.clone());
+                            }
+                        }
                         AgentStreamEvent::Delta { text, .. } if !text.is_empty() => {
                             saw_text = true;
                         }
                         AgentStreamEvent::Done {
                             input_tokens,
+                            cached_tokens,
                             output_tokens,
+                            thinking_tokens,
+                            total_tokens,
                             ..
                         } => {
                             saw_done = true;
-                            last_usage = (*input_tokens, *output_tokens);
+                            last_usage = (
+                                *input_tokens,
+                                *cached_tokens,
+                                *output_tokens,
+                                *thinking_tokens,
+                                *total_tokens,
+                            );
+                            let agent_tag = match kind {
+                                AgentKind::Agy => "agy",
+                                AgentKind::Codex => "codex",
+                                AgentKind::Fish => "fish",
+                            };
+                            quotas::append_usage_ledger(
+                                agent_tag,
+                                input_tokens.unwrap_or(0),
+                                cached_tokens.unwrap_or(0),
+                                output_tokens.unwrap_or(0),
+                                thinking_tokens.unwrap_or(0),
+                                total_tokens.unwrap_or(
+                                    input_tokens.unwrap_or(0) + output_tokens.unwrap_or(0),
+                                ),
+                            );
                         }
                         _ => {}
                     }
                     let _ = app.emit("agent:event", ev);
                 }
+            }
+
+            stop_watcher.store(true, Ordering::Relaxed);
+            if let Some(h) = codex_watcher {
+                let _ = h.join();
             }
 
             let exit_ok = child_arc
@@ -430,7 +552,10 @@ impl AgentRunner {
                             final_text: None,
                             denied_actions: Vec::new(),
                             input_tokens: last_usage.0,
-                            output_tokens: last_usage.1,
+                            cached_tokens: last_usage.1,
+                            output_tokens: last_usage.2,
+                            thinking_tokens: last_usage.3,
+                            total_tokens: last_usage.4,
                             duration_ms: started.elapsed().as_millis() as u64,
                         },
                     );
@@ -677,6 +802,35 @@ pub fn parse_agy_event(slot_id: &str, display_cwd: &str, val: &Value) -> Vec<Age
                     });
                 }
             }
+
+            // Live per-step token telemetry from agy stream-json
+            if let Some(usage) = su.get("usage") {
+                let inp = usage.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+                let cached = usage
+                    .get("cache_read_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let out_tok = usage.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+                let thinking = usage
+                    .get("thinking_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let tot = usage
+                    .get("total_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(inp + out_tok);
+                if tot > 0 || inp > 0 || out_tok > 0 {
+                    out.push(AgentStreamEvent::Usage {
+                        slot_id: slot_id.to_string(),
+                        input_tokens: inp,
+                        cached_tokens: cached,
+                        output_tokens: out_tok,
+                        thinking_tokens: thinking,
+                        total_tokens: tot,
+                        cumulative: false,
+                    });
+                }
+            }
         }
         "result" => {
             let Some(res) = val.get("result") else {
@@ -708,7 +862,21 @@ pub fn parse_agy_event(slot_id: &str, display_cwd: &str, val: &Value) -> Vec<Age
                 })
                 .unwrap_or_default();
             let input_tokens = res.pointer("/usage/input_tokens").and_then(|v| v.as_u64());
+            let cached_tokens = res
+                .pointer("/usage/cache_read_tokens")
+                .and_then(|v| v.as_u64());
             let output_tokens = res.pointer("/usage/output_tokens").and_then(|v| v.as_u64());
+            let thinking_tokens = res
+                .pointer("/usage/thinking_tokens")
+                .and_then(|v| v.as_u64());
+            let total_tokens = res
+                .pointer("/usage/total_tokens")
+                .and_then(|v| v.as_u64())
+                .or_else(|| {
+                    input_tokens
+                        .zip(output_tokens)
+                        .map(|(i, o)| i + o)
+                });
             let duration_ms = res
                 .get("duration_seconds")
                 .and_then(|v| v.as_f64())
@@ -720,7 +888,10 @@ pub fn parse_agy_event(slot_id: &str, display_cwd: &str, val: &Value) -> Vec<Age
                 final_text,
                 denied_actions,
                 input_tokens,
+                cached_tokens,
                 output_tokens,
+                thinking_tokens,
+                total_tokens,
                 duration_ms,
             });
         }
@@ -902,13 +1073,26 @@ pub fn parse_codex_event(slot_id: &str, display_cwd: &str, val: &Value) -> Vec<A
         }
         "turn.completed" => {
             let input_tokens = val.pointer("/usage/input_tokens").and_then(|v| v.as_u64());
+            let cached_tokens = val
+                .pointer("/usage/cached_input_tokens")
+                .and_then(|v| v.as_u64());
             let output_tokens = val.pointer("/usage/output_tokens").and_then(|v| v.as_u64());
+            let thinking_tokens = val
+                .pointer("/usage/reasoning_output_tokens")
+                .and_then(|v| v.as_u64());
+            let total_tokens = val
+                .pointer("/usage/total_tokens")
+                .and_then(|v| v.as_u64())
+                .or_else(|| input_tokens.zip(output_tokens).map(|(i, o)| i + o));
             out.push(AgentStreamEvent::Done {
                 slot_id: slot_id.to_string(),
                 final_text: None,
                 denied_actions: Vec::new(),
                 input_tokens,
+                cached_tokens,
                 output_tokens,
+                thinking_tokens,
+                total_tokens,
                 duration_ms: 0,
             });
         }
@@ -1005,6 +1189,24 @@ mod tests {
             AgentStreamEvent::Delta { text, .. } => assert_eq!(text, "HOLA RELAY"),
             other => panic!("unexpected: {other:?}"),
         }
+
+        let step_done_json: Value = serde_json::from_str(
+            r#"{"event":"step_update","step_update":{"conversation_id":"c1","step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"\n","usage":{"input_tokens":14452,"output_tokens":52,"thinking_tokens":50,"cache_read_tokens":1200,"total_tokens":14504}}}"#,
+        )
+        .unwrap();
+        let evs2 = parse_agy_event("slot-1", "relay/", &step_done_json);
+        assert!(evs2.iter().any(|e| matches!(
+            e,
+            AgentStreamEvent::Usage {
+                input_tokens: 14452,
+                cached_tokens: 1200,
+                output_tokens: 52,
+                thinking_tokens: 50,
+                total_tokens: 14504,
+                cumulative: false,
+                ..
+            }
+        )));
     }
 
     #[test]

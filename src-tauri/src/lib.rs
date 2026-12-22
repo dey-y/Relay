@@ -1,18 +1,24 @@
+mod activity;
 mod adapters;
 mod agents;
 mod caelestia;
 mod complete;
+mod config;
 mod history;
 mod mcp;
 mod pty;
+mod quotas;
 
+use activity::ActivityHeatmapData;
 use adapters::{AgentKind, PermissionMode};
 use agents::{AgentDefaults, AgentRunner};
 use caelestia::CaelestiaScheme;
 use complete::CompletionResponse;
+use config::{LoadedConfig, RelayConfig};
 use history::{SessionLogger, SessionSummary};
 use mcp::{BusMessage, McpBroker, PlanProposal};
 use pty::{PtyManager, SpawnedPty};
+use quotas::QuotasSnapshot;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use tauri::{AppHandle, Manager, RunEvent, State};
@@ -188,6 +194,31 @@ fn export_session_to_vault(log_path: String, topic: String) -> Result<String, St
     SessionLogger::export_to_vault(&log_path, &topic)
 }
 
+#[tauri::command]
+fn load_config() -> LoadedConfig {
+    config::load_config()
+}
+
+#[tauri::command]
+fn save_config(cfg: RelayConfig) -> Result<LoadedConfig, String> {
+    config::save_config(cfg)
+}
+
+#[tauri::command]
+async fn get_quotas_snapshot() -> Result<QuotasSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(quotas::fetch_quotas_snapshot)
+        .await
+        .map_err(|e| format!("Error leyendo cuotas: {e}"))
+}
+
+#[tauri::command]
+async fn get_activity_heatmap(weeks: Option<u32>) -> Result<ActivityHeatmapData, String> {
+    let w = weeks.unwrap_or(26);
+    tauri::async_runtime::spawn_blocking(move || activity::build_activity_heatmap(w))
+        .await
+        .map_err(|e| format!("Error leyendo actividad: {e}"))
+}
+
 fn resolve_initial_cwd() -> String {
     let from_arg = std::env::args()
         .skip(1)
@@ -259,7 +290,11 @@ pub fn run() {
             log_session_event,
             list_history_sessions,
             read_history_session,
-            export_session_to_vault
+            export_session_to_vault,
+            load_config,
+            save_config,
+            get_quotas_snapshot,
+            get_activity_heatmap
         ])
         .build(tauri::generate_context!())
         .expect("error al inicializar Relay");

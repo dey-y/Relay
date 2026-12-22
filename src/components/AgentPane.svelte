@@ -51,6 +51,124 @@
   let scrollEl: HTMLDivElement | undefined = $state();
   let openTools = $state<Record<string, boolean>>({});
   let modelMenuOpen = $state(false);
+  let liveNow = $state(Date.now());
+
+  $effect(() => {
+    if (!slot.isBusy) return;
+    liveNow = Date.now();
+    const timer = setInterval(() => {
+      liveNow = Date.now();
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+
+  // Live token telemetry for this pane (conversation total + active running turn)
+  let tokenStats = $derived.by(() => {
+    let convIn = 0;
+    let convCached = 0;
+    let convOut = 0;
+    let convThink = 0;
+    let convTotal = 0;
+
+    let turnIn = 0;
+    let turnCached = 0;
+    let turnOut = 0;
+    let turnThink = 0;
+    let turnTotal = 0;
+    let isEstimated = false;
+
+    for (const t of slot.turns) {
+      const exactIn = t.inputTokens ?? 0;
+      const exactCached = t.cachedTokens ?? 0;
+      const exactThink = t.thinkingTokens ?? 0;
+      const exactOut = t.outputTokens ?? 0;
+      const estOut =
+        t.status === 'running' && exactOut === 0 && t.responseText.length > 0
+          ? Math.ceil(t.responseText.length / 4)
+          : exactOut;
+      const rowTotal = t.totalTokens ?? exactIn + estOut;
+
+      convIn += exactIn;
+      convCached += exactCached;
+      convOut += estOut;
+      convThink += exactThink;
+      convTotal += rowTotal;
+
+      if (t.status === 'running') {
+        turnIn = exactIn;
+        turnCached = exactCached;
+        turnOut = estOut;
+        turnThink = exactThink;
+        turnTotal = rowTotal;
+        isEstimated = exactIn === 0 && exactOut === 0 && estOut > 0;
+      }
+    }
+
+    return {
+      convIn,
+      convCached,
+      convOut,
+      convThink,
+      convTotal,
+      turnIn,
+      turnCached,
+      turnOut,
+      turnThink,
+      turnTotal,
+      isEstimated,
+    };
+  });
+
+  let headerTokenText = $derived.by(() => {
+    if (slot.isBusy) {
+      if (tokenStats.turnIn > 0 || tokenStats.turnOut > 0) {
+        if (tokenStats.isEstimated) {
+          return `~${formatTokens(tokenStats.turnOut)} out`;
+        }
+        return `↑${formatTokens(tokenStats.turnIn)} ↓${formatTokens(tokenStats.turnOut)}`;
+      }
+      if (tokenStats.convTotal > 0) {
+        return `${formatTokens(tokenStats.convTotal)} tok`;
+      }
+      return 'midiendo…';
+    }
+    if (tokenStats.convTotal > 0) {
+      return `${formatTokens(tokenStats.convTotal)} tok`;
+    }
+    return '';
+  });
+
+  let headerTokenTooltip = $derived.by(() => {
+    const lines: string[] = [];
+    if (slot.isBusy && (tokenStats.turnTotal > 0 || tokenStats.turnOut > 0)) {
+      const parts = [
+        `in ${tokenStats.turnIn.toLocaleString('es-ES')}`,
+        ...(tokenStats.turnCached > 0
+          ? [`caché ${tokenStats.turnCached.toLocaleString('es-ES')}`]
+          : []),
+        ...(tokenStats.turnThink > 0
+          ? [`thinking ${tokenStats.turnThink.toLocaleString('es-ES')}`]
+          : []),
+        `${tokenStats.isEstimated ? '~' : ''}out ${tokenStats.turnOut.toLocaleString('es-ES')}`,
+      ];
+      lines.push(`Turno en vivo: ${parts.join(' · ')}`);
+    }
+    if (tokenStats.convTotal > 0) {
+      const parts = [
+        `total ${tokenStats.convTotal.toLocaleString('es-ES')}`,
+        `in ${tokenStats.convIn.toLocaleString('es-ES')}`,
+        ...(tokenStats.convCached > 0
+          ? [`caché ${tokenStats.convCached.toLocaleString('es-ES')}`]
+          : []),
+        ...(tokenStats.convThink > 0
+          ? [`thinking ${tokenStats.convThink.toLocaleString('es-ES')}`]
+          : []),
+        `out ${tokenStats.convOut.toLocaleString('es-ES')}`,
+      ];
+      lines.push(`Conversación en panel: ${parts.join(' · ')}`);
+    }
+    return lines.join('\n') || 'Consumo de tokens en vivo';
+  });
 
   // Deduplicate model families for clean picker display
   let uniqueModels = $derived.by(() => {
@@ -94,7 +212,29 @@
 
   function formatTokens(n: number | null): string {
     if (!n) return '0';
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
     return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+  }
+
+  function formatTurnLiveLine(turn: TerminalSlot['turns'][number]): string {
+    const elapsedSec = Math.max(0, Math.floor((liveNow - turn.startedAt) / 1000));
+    const elapsed = elapsedSec > 0 ? `${elapsedSec}s` : '';
+    const hasExact = (turn.inputTokens ?? 0) > 0 || (turn.outputTokens ?? 0) > 0;
+    if (hasExact) {
+      const parts = [`↑${formatTokens(turn.inputTokens)} ↓${formatTokens(turn.outputTokens)}`];
+      if (turn.cachedTokens && turn.cachedTokens > 0) {
+        parts.push(`${formatTokens(turn.cachedTokens)} caché`);
+      }
+      if (turn.thinkingTokens && turn.thinkingTokens > 0) {
+        parts.push(`${formatTokens(turn.thinkingTokens)} think`);
+      }
+      return elapsed ? `${elapsed} · ${parts.join(' · ')}` : parts.join(' · ');
+    }
+    if (turn.responseText.length > 0) {
+      const est = Math.ceil(turn.responseText.length / 4);
+      return elapsed ? `${elapsed} · ~${formatTokens(est)} out` : `~${formatTokens(est)} out`;
+    }
+    return elapsed;
   }
 
   function formatDuration(ms: number | null): string {
@@ -199,6 +339,18 @@
     </div>
 
     <div class="pane-meta">
+      {#if headerTokenText}
+        <span
+          class={['live-token-pill', slot.kind, { busy: slot.isBusy }]}
+          title={headerTokenTooltip}
+        >
+          {#if slot.isBusy}
+            <i class="tok-dot"></i>
+          {/if}
+          <span>{headerTokenText}</span>
+        </span>
+      {/if}
+
       <span class="cwd-badge" title={slot.cwd}>
         <span class="folder-glyph" aria-hidden="true"></span>
         <span class="cwd-text">{slot.displayCwd}</span>
@@ -370,13 +522,29 @@
 
             {#if turn.status === 'cancelled'}
               <div class="cancelled-note">Turno detenido por el usuario.</div>
-            {:else if turn.status === 'done' && (turn.durationMs || turn.outputTokens)}
+            {:else if turn.status === 'running'}
+              {#if formatTurnLiveLine(turn)}
+                <div class="turn-footer live">
+                  <span class={['live-foot-dot', slot.kind]}></span>
+                  <span>{formatTurnLiveLine(turn)}</span>
+                </div>
+              {/if}
+            {:else if turn.status === 'done' && (turn.durationMs || turn.outputTokens || turn.inputTokens)}
               <div class="turn-footer">
                 {#if turn.durationMs}
                   <span>{formatDuration(turn.durationMs)}</span>
                 {/if}
                 {#if turn.inputTokens || turn.outputTokens}
-                  <span>· {formatTokens(turn.inputTokens)} in / {formatTokens(turn.outputTokens)} out</span>
+                  <span>
+                    · {formatTokens(turn.inputTokens)} in
+                    {#if turn.cachedTokens && turn.cachedTokens > 0}
+                      ({formatTokens(turn.cachedTokens)} caché)
+                    {/if}
+                    / {formatTokens(turn.outputTokens)} out
+                    {#if turn.thinkingTokens && turn.thinkingTokens > 0}
+                      · {formatTokens(turn.thinkingTokens)} thinking
+                    {/if}
+                  </span>
                 {/if}
               </div>
             {/if}
@@ -1081,5 +1249,74 @@
   .turn-response :global(.md-link) {
     color: var(--primary);
     text-decoration: underline;
+  }
+
+  .live-token-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 19px;
+    padding: 0 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+  }
+
+  .live-token-pill.busy.agy {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+
+  .live-token-pill.busy.codex {
+    background: var(--tertiary-soft);
+    border-color: var(--tertiary);
+    color: var(--tertiary);
+  }
+
+  .tok-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    background: currentColor;
+    animation: tok-pulse 1.2s ease-in-out infinite;
+  }
+
+  .turn-footer.live {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+  }
+
+  .live-foot-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 999px;
+    animation: tok-pulse 1.2s ease-in-out infinite;
+  }
+
+  .live-foot-dot.agy {
+    background: var(--primary);
+  }
+
+  .live-foot-dot.codex {
+    background: var(--tertiary);
+  }
+
+  @keyframes tok-pulse {
+    0%,
+    100% {
+      opacity: 0.4;
+    }
+    50% {
+      opacity: 1;
+    }
   }
 </style>

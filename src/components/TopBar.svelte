@@ -5,6 +5,7 @@
     hasDualAgents,
     type AgentKind,
     type CollaborationMode,
+    type QuotasSnapshot,
     type RailSection,
     type TabPreset,
     type WorkspaceTab,
@@ -16,6 +17,7 @@
     activeTab: WorkspaceTab | null;
     defaultCwd: string;
     chatCollapsed: boolean;
+    quotas: QuotasSnapshot | null;
     onSelectTab: (id: string) => void;
     onCreateTab: (preset: TabPreset, cwd?: string) => void;
     onCloseTab: (id: string) => void;
@@ -33,6 +35,7 @@
     activeTab,
     defaultCwd,
     chatCollapsed,
+    quotas,
     onSelectTab,
     onCreateTab,
     onCloseTab,
@@ -50,6 +53,23 @@
   let customCwd = $state('');
 
   let activeIsDual = $derived(hasDualAgents(activeTab));
+  let agy5h = $derived(quotas?.agy.min_5h_percent ?? null);
+  let codex5h = $derived(quotas?.codex.min_5h_percent ?? null);
+  let quotaTooltip = $derived.by(() => {
+    if (!quotas) return 'Ver Cuotas y Tokens (ventana 5 h)';
+    const parts: string[] = [];
+    if (agy5h !== null) {
+      const wk = quotas.agy.min_weekly_percent;
+      parts.push(wk !== null ? `agy 5h: ${agy5h}% (sem: ${wk}%)` : `agy 5h: ${agy5h}%`);
+    }
+    if (codex5h !== null) {
+      const wk = quotas.codex.secondary_weekly?.remaining_percent ?? null;
+      parts.push(wk !== null ? `codex 5h: ${codex5h}% (sem: ${wk}%)` : `codex 5h: ${codex5h}%`);
+    }
+    return parts.length > 0
+      ? `Cuotas restantes (ventana 5 h) — ${parts.join(' · ')}`
+      : 'Ver Cuotas y Tokens';
+  });
 
   function openNewTabMenu() {
     directorMenuOpen = false;
@@ -347,14 +367,28 @@
     <button
       type="button"
       class="quota-chip"
-      title="Ver Cuotas y Tokens"
+      title={quotaTooltip}
       onclick={() => onOpenSection('quotas')}
     >
-      <span class="dot-pair">
-        <i class="dot agy"></i>
-        <i class="dot codex"></i>
-      </span>
-      <span>Cuotas</span>
+      {#if agy5h !== null || codex5h !== null}
+        <span class="quota-micro">
+          <span class="quota-item">
+            <i class="dot agy"></i>
+            <span class="quota-val">{agy5h !== null ? `${agy5h}%` : '—'}</span>
+          </span>
+          <span class="quota-sep">·</span>
+          <span class="quota-item">
+            <i class="dot codex"></i>
+            <span class="quota-val">{codex5h !== null ? `${codex5h}%` : '—'}</span>
+          </span>
+        </span>
+      {:else}
+        <span class="dot-pair">
+          <i class="dot agy"></i>
+          <i class="dot codex"></i>
+        </span>
+        <span>Cuotas</span>
+      {/if}
     </button>
 
     <button
@@ -711,6 +745,44 @@
 
   .dot-pair .dot.codex {
     background: var(--tertiary);
+  }
+
+  .quota-micro {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+
+  .quota-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .quota-item .dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    display: block;
+  }
+
+  .quota-item .dot.agy {
+    background: var(--primary);
+  }
+
+  .quota-item .dot.codex {
+    background: var(--tertiary);
+  }
+
+  .quota-val {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  .quota-sep {
+    color: var(--muted);
   }
 
   .run-control-btn {

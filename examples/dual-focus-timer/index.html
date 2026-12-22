@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="es" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Dual Focus Timer — Ejemplo Relay</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <main id="app" class="app" data-running="false" data-mode="focus">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-dot" aria-hidden="true"></span>
+          <div>
+            <h1>Dual Focus</h1>
+            <p class="subtitle">Ejemplo colaborativo Relay (agy + codex)</p>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <div class="stat-pill" title="Sesiones Focus completadas">
+            <span class="stat-label">Sesiones</span>
+            <strong id="stats-completed">0</strong>
+          </div>
+          <button
+            id="theme-toggle"
+            class="icon-btn"
+            type="button"
+            aria-label="Cambiar tema claro u oscuro"
+            title="Cambiar tema"
+          >
+            Tema
+          </button>
+        </div>
+      </header>
+
+      <section class="panel timer-panel" aria-label="Temporizador">
+        <div id="mode-tabs" class="mode-tabs" role="tablist" aria-label="Modos del temporizador">
+          <button
+            type="button"
+            class="mode-tab is-active"
+            role="tab"
+            aria-selected="true"
+            data-mode="focus"
+          >
+            Enfoque
+          </button>
+          <button
+            type="button"
+            class="mode-tab"
+            role="tab"
+            aria-selected="false"
+            data-mode="short"
+          >
+            Descanso corto
+          </button>
+          <button
+            type="button"
+            class="mode-tab"
+            role="tab"
+            aria-selected="false"
+            data-mode="long"
+          >
+            Descanso largo
+          </button>
+        </div>
+
+        <div class="timer-readout">
+          <div id="timer-display" class="timer-display" aria-live="polite">25:00</div>
+          <div class="progress-track" aria-hidden="true">
+            <div id="timer-progress" class="progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="timer-controls">
+          <button id="btn-toggle" type="button" class="btn btn-primary">Iniciar</button>
+          <button id="btn-reset" type="button" class="btn btn-ghost">Reiniciar</button>
+        </div>
+      </section>
+
+      <section class="panel tasks-panel" aria-label="Lista de tareas">
+        <div class="panel-header">
+          <h2>Tareas de la sesión</h2>
+        </div>
+
+        <form id="task-form" class="task-form" autocomplete="off">
+          <label class="sr-only" for="task-input">Nueva tarea</label>
+          <input
+            id="task-input"
+            type="text"
+            class="task-input"
+            placeholder="Añade una tarea corta para este bloque..."
+            maxlength="120"
+            required
+          />
+          <button type="submit" class="btn btn-secondary">Añadir</button>
+        </form>
+
+        <p id="task-empty" class="task-empty">
+          Todavía no hay tareas. Añade una arriba para empezar.
+        </p>
+        <ul id="task-list" class="task-list" aria-live="polite"></ul>
+      </section>
+    </main>
+  </body>
+</html>

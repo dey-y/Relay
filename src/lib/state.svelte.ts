@@ -1,12 +1,15 @@
 import { applyCaelestiaTheme, FALLBACK_SCHEME } from './caelestia';
 import {
   cancelAgentTurn,
+  getQuotasSnapshot,
   killPty,
+  loadConfig,
   logSessionEvent,
   mcpPostMastermind,
   mcpResetTab,
   mcpSeedPlan,
   runAgentTurn,
+  saveConfig,
   sendPrompt,
 } from './ipc';
 import { insertAuto, moveLeafToTarget, removeLeaf, type LayoutNode, type PanelDropZone } from './layout';
@@ -24,8 +27,11 @@ import {
   type LiveCommandPayload,
   type McpBusEvent,
   type PermissionMode,
+  type QuotasSnapshot,
   type RailSection,
   type ReasoningEffort,
+  type RelayConfig,
+  type SessionTokenTotals,
   type TabPreset,
   type TerminalSlot,
   type WorkspaceTab,
@@ -140,6 +146,24 @@ export class RelayState {
   defaultDirector = $state<'agy' | 'codex'>('agy');
   defaultPermission = $state<PermissionMode>('ask');
   maxHops = $state<number>(8);
+  vaultPath = $state<string>('/home/dey/Workspace/MyVault');
+  configPath = $state<string>('~/.config/relay/config.toml');
+  configSavedAt = $state<string | null>(null);
+
+  quotas = $state.raw<QuotasSnapshot | null>(null);
+  quotasLoading = $state<boolean>(false);
+  sessionTokens = $state<SessionTokenTotals>({
+    agyInput: 0,
+    agyCached: 0,
+    agyOutput: 0,
+    agyThinking: 0,
+    agyTurns: 0,
+    codexInput: 0,
+    codexCached: 0,
+    codexOutput: 0,
+    codexThinking: 0,
+    codexTurns: 0,
+  });
 
   chatSide = $state<ChatSide>('right');
   chatWidth = $state<number>(310);
@@ -148,6 +172,10 @@ export class RelayState {
   initialCwd = $state<string>('');
   tabs = $state<WorkspaceTab[]>([]);
   activeTabId = $state<string>('');
+
+  private saveConfigTimer: ReturnType<typeof setTimeout> | null = null;
+  private configHydrated = false;
+  private lastQuotaFetchMs = 0;
 
   constructor() {
     const prefs = loadPrefs();
@@ -166,6 +194,112 @@ export class RelayState {
     return this.tabs.find((t) => t.id === this.activeTabId) ?? this.tabs[0] ?? null;
   });
 
+  liveSessionTokens = $derived.by<SessionTokenTotals>(() => {
+    let agyIn = this.sessionTokens.agyInput;
+    let agyCached = this.sessionTokens.agyCached;
+    let agyOut = this.sessionTokens.agyOutput;
+    let agyThink = this.sessionTokens.agyThinking;
+    let codexIn = this.sessionTokens.codexInput;
+    let codexCached = this.sessionTokens.codexCached;
+    let codexOut = this.sessionTokens.codexOutput;
+    let codexThink = this.sessionTokens.codexThinking;
+
+    for (const tab of this.tabs) {
+      for (const slot of tab.terminals) {
+        const last = slot.turns[slot.turns.length - 1];
+        if (!last || last.status !== 'running') continue;
+        const estOut =
+          last.outputTokens ?? (last.responseText.length > 0 ? Math.ceil(last.responseText.length / 4) : 0);
+        if (slot.kind === 'agy') {
+          agyIn += last.inputTokens ?? 0;
+          agyCached += last.cachedTokens ?? 0;
+          agyOut += estOut;
+          agyThink += last.thinkingTokens ?? 0;
+        } else if (slot.kind === 'codex') {
+          codexIn += last.inputTokens ?? 0;
+          codexCached += last.cachedTokens ?? 0;
+          codexOut += estOut;
+          codexThink += last.thinkingTokens ?? 0;
+        }
+      }
+    }
+
+    return {
+      agyInput: agyIn,
+      agyCached,
+      agyOutput: agyOut,
+      agyThinking: agyThink,
+      agyTurns: this.sessionTokens.agyTurns,
+      codexInput: codexIn,
+      codexCached,
+      codexOutput: codexOut,
+      codexThinking: codexThink,
+      codexTurns: this.sessionTokens.codexTurns,
+    };
+  });
+
+  buildRelayConfig(): RelayConfig {
+    return {
+      window_opacity: this.windowOpacity,
+      caelestia_sync: this.caelestiaSync,
+      terminal_font_size: this.terminalFontSize,
+      default_director: this.defaultDirector,
+      default_permission: this.defaultPermission,
+      max_hops: this.maxHops,
+      chat_side: this.chatSide,
+      chat_width: this.chatWidth,
+      chat_collapsed: this.chatCollapsed,
+      vault_path: this.vaultPath,
+    };
+  }
+
+  async hydrateConfig(): Promise<void> {
+    try {
+      const loaded = await loadConfig();
+      this.configPath = loaded.path;
+      if (loaded.existed) {
+        const c = loaded.config;
+        this.windowOpacity = c.window_opacity;
+        this.caelestiaSync = c.caelestia_sync;
+        this.terminalFontSize = c.terminal_font_size;
+        this.defaultDirector = c.default_director === 'codex' ? 'codex' : 'agy';
+        this.defaultPermission = c.default_permission;
+        this.maxHops = c.max_hops;
+        this.chatSide = c.chat_side === 'left' ? 'left' : 'right';
+        this.chatWidth = c.chat_width;
+        this.chatCollapsed = c.chat_collapsed;
+        this.vaultPath = c.vault_path;
+        applyCaelestiaTheme(this.scheme, this.windowOpacity);
+      } else {
+        // First run with config.toml: persist existing prefs (migrated from localStorage) cleanly
+        const saved = await saveConfig(this.buildRelayConfig());
+        this.configPath = saved.path;
+        this.configSavedAt = nowTime();
+      }
+      this.configHydrated = true;
+    } catch {
+      this.configHydrated = true;
+    }
+  }
+
+  private scheduleConfigWrite(): void {
+    if (!this.configHydrated) return;
+    if (this.saveConfigTimer) {
+      clearTimeout(this.saveConfigTimer);
+    }
+    this.saveConfigTimer = setTimeout(() => {
+      this.saveConfigTimer = null;
+      void saveConfig(this.buildRelayConfig())
+        .then((saved) => {
+          this.configPath = saved.path;
+          this.configSavedAt = nowTime();
+        })
+        .catch(() => {
+          // keep localStorage fallback silently
+        });
+    }, 240);
+  }
+
   savePrefs(): void {
     try {
       const payload: StoredPrefs = {
@@ -182,6 +316,36 @@ export class RelayState {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // ignore storage errors
+    }
+    this.scheduleConfigWrite();
+  }
+
+  setVaultPath(path: string): void {
+    const trimmed = path.trim();
+    if (!trimmed) return;
+    this.vaultPath = trimmed;
+    this.savePrefs();
+  }
+
+  async refreshQuotas(silent = false): Promise<void> {
+    if (this.quotasLoading) return;
+    if (silent && Date.now() - this.lastQuotaFetchMs < 20_000) return;
+    this.quotasLoading = true;
+    try {
+      const snap = await getQuotasSnapshot();
+      this.quotas = snap;
+      this.lastQuotaFetchMs = Date.now();
+    } catch {
+      // keep previous snapshot on transient failure
+    } finally {
+      this.quotasLoading = false;
+    }
+  }
+
+  promoteDirectorFromQuotas(director: 'agy' | 'codex'): void {
+    this.setDefaultDirector(director);
+    if (this.activeTab && hasDualAgents(this.activeTab)) {
+      this.setTabDirector(this.activeTab.id, director);
     }
   }
 
@@ -1347,6 +1511,28 @@ export class RelayState {
           break;
         }
 
+        case 'usage': {
+          if (currentTurn && currentTurn.status === 'running') {
+            if (ev.cumulative) {
+              currentTurn.inputTokens = ev.input_tokens;
+              currentTurn.cachedTokens = ev.cached_tokens;
+              currentTurn.outputTokens = ev.output_tokens;
+              currentTurn.thinkingTokens = ev.thinking_tokens;
+              currentTurn.totalTokens = ev.total_tokens || ev.input_tokens + ev.output_tokens;
+            } else {
+              currentTurn.inputTokens = (currentTurn.inputTokens ?? 0) + ev.input_tokens;
+              currentTurn.cachedTokens = (currentTurn.cachedTokens ?? 0) + ev.cached_tokens;
+              currentTurn.outputTokens = (currentTurn.outputTokens ?? 0) + ev.output_tokens;
+              currentTurn.thinkingTokens = (currentTurn.thinkingTokens ?? 0) + ev.thinking_tokens;
+              const nextTotal =
+                (currentTurn.totalTokens ?? 0) +
+                (ev.total_tokens || ev.input_tokens + ev.output_tokens);
+              currentTurn.totalTokens = nextTotal;
+            }
+          }
+          break;
+        }
+
         case 'done': {
           slot.isBusy = false;
           tab.consecutiveErrors = 0;
@@ -1361,10 +1547,37 @@ export class RelayState {
               }
             }
             currentTurn.deniedActions = ev.denied_actions;
-            currentTurn.inputTokens = ev.input_tokens;
-            currentTurn.outputTokens = ev.output_tokens;
+            if (ev.input_tokens !== null) currentTurn.inputTokens = ev.input_tokens;
+            if (ev.cached_tokens !== null) currentTurn.cachedTokens = ev.cached_tokens;
+            if (ev.output_tokens !== null) currentTurn.outputTokens = ev.output_tokens;
+            if (ev.thinking_tokens !== null) currentTurn.thinkingTokens = ev.thinking_tokens;
+            if (ev.total_tokens !== null) {
+              currentTurn.totalTokens = ev.total_tokens;
+            } else if (currentTurn.inputTokens !== null || currentTurn.outputTokens !== null) {
+              currentTurn.totalTokens =
+                (currentTurn.inputTokens ?? 0) + (currentTurn.outputTokens ?? 0);
+            }
             currentTurn.durationMs = ev.duration_ms || Date.now() - currentTurn.startedAt;
             currentTurn.status = 'done';
+          }
+          const finalIn = ev.input_tokens ?? currentTurn?.inputTokens ?? 0;
+          const finalCached = ev.cached_tokens ?? currentTurn?.cachedTokens ?? 0;
+          const finalOut = ev.output_tokens ?? currentTurn?.outputTokens ?? 0;
+          const finalThink = ev.thinking_tokens ?? currentTurn?.thinkingTokens ?? 0;
+          if (slot.kind === 'agy') {
+            this.sessionTokens.agyInput += finalIn;
+            this.sessionTokens.agyCached += finalCached;
+            this.sessionTokens.agyOutput += finalOut;
+            this.sessionTokens.agyThinking += finalThink;
+            this.sessionTokens.agyTurns += 1;
+            void this.refreshQuotas(true);
+          } else if (slot.kind === 'codex') {
+            this.sessionTokens.codexInput += finalIn;
+            this.sessionTokens.codexCached += finalCached;
+            this.sessionTokens.codexOutput += finalOut;
+            this.sessionTokens.codexThinking += finalThink;
+            this.sessionTokens.codexTurns += 1;
+            void this.refreshQuotas(true);
           }
           const now = Date.now();
           for (const c of tab.liveCommands) {
@@ -1515,7 +1728,10 @@ export class RelayState {
       deniedActions: [],
       mirroredInChat,
       inputTokens: null,
+      cachedTokens: null,
       outputTokens: null,
+      thinkingTokens: null,
+      totalTokens: null,
       durationMs: null,
       startedAt: Date.now(),
     });
@@ -1750,6 +1966,7 @@ export class RelayState {
 
     if (cmd === '/usage') {
       this.activeSection = 'quotas';
+      void this.refreshQuotas();
       return true;
     }
 

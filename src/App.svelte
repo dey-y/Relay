@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import ActivityView from './components/ActivityView.svelte';
   import HistoryView from './components/HistoryView.svelte';
   import IconRail from './components/IconRail.svelte';
-  import PlaceholderView from './components/PlaceholderView.svelte';
   import QuickPanelModal from './components/QuickPanelModal.svelte';
+  import QuotasView from './components/QuotasView.svelte';
   import SettingsView from './components/SettingsView.svelte';
   import TopBar from './components/TopBar.svelte';
   import WorkspaceView from './components/WorkspaceView.svelte';
@@ -19,6 +20,7 @@
     onPtyExit,
   } from './lib/ipc';
   import { RelayState } from './lib/state.svelte';
+  import { hasDualAgents } from './lib/types';
 
   const appState = new RelayState();
   let quickPanelOpen = $state(false);
@@ -26,6 +28,8 @@
   let unlisteners: (() => void)[] = [];
 
   onMount(async () => {
+    await appState.hydrateConfig();
+
     const [scheme, initialCwd, defaults] = await Promise.all([
       getCaelestiaScheme(),
       getInitialCwd(),
@@ -38,6 +42,8 @@
     if (appState.tabs.length === 0) {
       appState.createTab('empty', initialCwd);
     }
+
+    void appState.refreshQuotas();
 
     const [unScheme, unExit, unCwd, unCmds, unAgent, unMcp] = await Promise.all([
       onCaelestiaSchemeChanged((next) => appState.setScheme(next)),
@@ -138,7 +144,12 @@
 <div class="relay-shell">
   <IconRail
     activeSection={appState.activeSection}
-    onSelect={(section) => (appState.activeSection = section)}
+    onSelect={(section) => {
+      appState.activeSection = section;
+      if (section === 'quotas') {
+        void appState.refreshQuotas(true);
+      }
+    }}
   />
 
   <div class="main-column">
@@ -148,6 +159,7 @@
       activeTab={appState.activeTab}
       defaultCwd={appState.initialCwd}
       chatCollapsed={appState.chatCollapsed}
+      quotas={appState.quotas}
       onSelectTab={(id) => {
         appState.activeTabId = id;
         appState.activeSection = 'work';
@@ -164,7 +176,12 @@
       onSetDirector={(tabId, dir) => appState.setTabDirector(tabId, dir)}
       onTogglePause={(tabId) => appState.togglePauseDual(tabId)}
       onToggleChat={() => appState.toggleChatCollapsed()}
-      onOpenSection={(section) => (appState.activeSection = section)}
+      onOpenSection={(section) => {
+        appState.activeSection = section;
+        if (section === 'quotas') {
+          void appState.refreshQuotas(true);
+        }
+      }}
     />
 
     <main class="stage">
@@ -224,6 +241,9 @@
           defaultDirector={appState.defaultDirector}
           defaultPermission={appState.defaultPermission}
           maxHops={appState.maxHops}
+          vaultPath={appState.vaultPath}
+          configPath={appState.configPath}
+          configSavedAt={appState.configSavedAt}
           onOpacityChange={(val) => appState.setWindowOpacity(val)}
           onCaelestiaSyncChange={async (enabled) => {
             appState.setCaelestiaSync(enabled);
@@ -236,14 +256,27 @@
           onDirectorChange={(dir) => appState.setDefaultDirector(dir)}
           onPermissionChange={(perm) => appState.setDefaultPermission(perm)}
           onMaxHopsChange={(hops) => appState.setMaxHops(hops)}
+          onVaultPathChange={(path) => appState.setVaultPath(path)}
         />
-      {:else if appState.activeSection === 'history'}
-        <HistoryView onBackToWork={() => (appState.activeSection = 'work')} />
-      {:else if appState.activeSection !== 'work'}
-        <PlaceholderView
-          section={appState.activeSection}
+      {:else if appState.activeSection === 'quotas'}
+        <QuotasView
+          quotas={appState.quotas}
+          loading={appState.quotasLoading}
+          activeDirector={
+            appState.activeTab && hasDualAgents(appState.activeTab)
+              ? appState.activeTab.director
+              : appState.defaultDirector
+          }
+          activeTabIsDual={hasDualAgents(appState.activeTab)}
+          sessionTokens={appState.liveSessionTokens}
+          onRefresh={() => void appState.refreshQuotas()}
+          onSelectDirector={(dir) => appState.promoteDirectorFromQuotas(dir)}
           onBackToWork={() => (appState.activeSection = 'work')}
         />
+      {:else if appState.activeSection === 'activity'}
+        <ActivityView onBackToWork={() => (appState.activeSection = 'work')} />
+      {:else if appState.activeSection === 'history'}
+        <HistoryView onBackToWork={() => (appState.activeSection = 'work')} />
       {/if}
     </main>
   </div>

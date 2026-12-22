@@ -17,7 +17,7 @@
 </script>
 
 <aside class="rail" aria-label="Navegación principal">
-  <div class="brand" data-tauri-drag-region title="Relay v0.1">
+  <div class="brand" data-tauri-drag-region title="Relay v0.3">
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
       <circle cx="9.2" cy="12" r="5.2" fill="none" stroke="currentColor" stroke-width="1.9" />
       <circle cx="14.8" cy="12" r="5.2" fill="none" stroke="var(--tertiary)" stroke-width="1.9" />

@@ -123,6 +123,143 @@ export interface SessionSummary {
   modified_epoch: number;
 }
 
+export interface RelayConfig {
+  window_opacity: number;
+  caelestia_sync: boolean;
+  terminal_font_size: number;
+  default_director: 'agy' | 'codex';
+  default_permission: PermissionMode;
+  max_hops: number;
+  chat_side: ChatSide;
+  chat_width: number;
+  chat_collapsed: boolean;
+  vault_path: string;
+}
+
+export interface LoadedConfig {
+  config: RelayConfig;
+  path: string;
+  existed: boolean;
+}
+
+export interface QuotaBucket {
+  id: string;
+  name: string;
+  window: string;
+  remaining_percent: number;
+  remaining_fraction: number;
+  reset_time_iso: string | null;
+  reset_epoch: number | null;
+  description: string | null;
+}
+
+export interface AgyQuotaGroup {
+  name: string;
+  description: string | null;
+  buckets: QuotaBucket[];
+}
+
+export interface AgyTokenUsage {
+  input_tokens: number;
+  cached_tokens: number;
+  output_tokens: number;
+  thinking_tokens: number;
+  total_tokens: number;
+  turns: number;
+  last_epoch: number | null;
+}
+
+export interface AgyQuotaSnapshot {
+  available: boolean;
+  error: string | null;
+  description: string | null;
+  groups: AgyQuotaGroup[];
+  min_5h_percent: number | null;
+  min_weekly_percent: number | null;
+  last_usage: AgyTokenUsage | null;
+  total_usage: AgyTokenUsage | null;
+}
+
+export interface CodexLimitWindow {
+  window_minutes: number;
+  used_percent: number;
+  remaining_percent: number;
+  resets_at: number | null;
+  window_expired: boolean;
+}
+
+export interface CodexTokenUsage {
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  reasoning_output_tokens: number;
+  total_tokens: number;
+  model_context_window: number | null;
+}
+
+export interface CodexQuotaSnapshot {
+  available: boolean;
+  error: string | null;
+  plan_type: string | null;
+  primary_5h: CodexLimitWindow | null;
+  secondary_weekly: CodexLimitWindow | null;
+  min_5h_percent: number | null;
+  last_usage: CodexTokenUsage | null;
+  last_timestamp: string | null;
+  source_file: string | null;
+}
+
+export interface QuotasSnapshot {
+  fetched_epoch: number;
+  agy: AgyQuotaSnapshot;
+  codex: CodexQuotaSnapshot;
+}
+
+export interface SessionTokenTotals {
+  agyInput: number;
+  agyCached: number;
+  agyOutput: number;
+  agyThinking: number;
+  agyTurns: number;
+  codexInput: number;
+  codexCached: number;
+  codexOutput: number;
+  codexThinking: number;
+  codexTurns: number;
+}
+
+export interface ActivityItem {
+  id: string;
+  source: 'relay' | 'agy' | 'codex' | string;
+  agent: 'agy' | 'codex' | 'dual' | 'fish' | string;
+  time: string;
+  title: string;
+  subtitle: string | null;
+  tokens: number | null;
+}
+
+export interface ActivityDay {
+  date: string;
+  total_count: number;
+  agy_count: number;
+  codex_count: number;
+  relay_count: number;
+  codex_tokens: number;
+  items: ActivityItem[];
+}
+
+export interface ActivityHeatmapData {
+  start_date: string;
+  end_date: string;
+  weeks: number;
+  days: ActivityDay[];
+  current_streak: number;
+  best_streak: number;
+  active_days: number;
+  total_events: number;
+  total_codex_tokens: number;
+}
+
 export interface CaelestiaScheme {
   name: string;
   flavour: string;
@@ -191,7 +328,10 @@ export interface AgentTurn {
   deniedActions: string[];
   mirroredInChat?: boolean;
   inputTokens: number | null;
+  cachedTokens: number | null;
   outputTokens: number | null;
+  thinkingTokens: number | null;
+  totalTokens: number | null;
   durationMs: number | null;
   startedAt: number;
 }
@@ -218,12 +358,25 @@ export type AgentStreamEvent =
       duration_ms: number | null;
     }
   | {
+      kind: 'usage';
+      slot_id: string;
+      input_tokens: number;
+      cached_tokens: number;
+      output_tokens: number;
+      thinking_tokens: number;
+      total_tokens: number;
+      cumulative: boolean;
+    }
+  | {
       kind: 'done';
       slot_id: string;
       final_text: string | null;
       denied_actions: string[];
       input_tokens: number | null;
+      cached_tokens: number | null;
       output_tokens: number | null;
+      thinking_tokens: number | null;
+      total_tokens: number | null;
       duration_ms: number;
     }
   | { kind: 'error'; slot_id: string; message: string };

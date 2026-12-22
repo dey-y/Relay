@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open } from '@tauri-apps/plugin-dialog';
 import { FALLBACK_SCHEME } from './caelestia';
 import type {
+  ActivityHeatmapData,
   AgentDefaults,
   AgentKind,
   AgentStreamEvent,
@@ -11,9 +12,12 @@ import type {
   CaelestiaScheme,
   CompletionResponse,
   LiveCommandPayload,
+  LoadedConfig,
   McpBusEvent,
   PermissionMode,
   PlanProposal,
+  QuotasSnapshot,
+  RelayConfig,
   SessionSummary,
   SpawnedPty,
 } from './types';
@@ -204,6 +208,86 @@ export async function readHistorySession(logPath: string): Promise<string> {
 export async function exportSessionToVault(logPath: string, topic: string): Promise<string> {
   if (!isTauriRuntime()) return '';
   return invoke<string>('export_session_to_vault', { logPath, topic });
+}
+
+export async function loadConfig(): Promise<LoadedConfig> {
+  if (!isTauriRuntime()) {
+    return {
+      path: '~/.config/relay/config.toml',
+      existed: false,
+      config: {
+        window_opacity: 0.82,
+        caelestia_sync: true,
+        terminal_font_size: 12,
+        default_director: 'agy',
+        default_permission: 'ask',
+        max_hops: 8,
+        chat_side: 'right',
+        chat_width: 310,
+        chat_collapsed: false,
+        vault_path: '/home/dey/Workspace/MyVault',
+      },
+    };
+  }
+  return invoke<LoadedConfig>('load_config');
+}
+
+export async function saveConfig(cfg: RelayConfig): Promise<LoadedConfig> {
+  if (!isTauriRuntime()) {
+    return {
+      path: '~/.config/relay/config.toml',
+      existed: true,
+      config: cfg,
+    };
+  }
+  return invoke<LoadedConfig>('save_config', { cfg });
+}
+
+export async function getQuotasSnapshot(): Promise<QuotasSnapshot> {
+  if (!isTauriRuntime()) {
+    return {
+      fetched_epoch: Math.floor(Date.now() / 1000),
+      agy: {
+        available: false,
+        error: 'Modo navegador sin runtime Tauri',
+        description: null,
+        groups: [],
+        min_5h_percent: null,
+        min_weekly_percent: null,
+        last_usage: null,
+        total_usage: null,
+      },
+      codex: {
+        available: false,
+        error: 'Modo navegador sin runtime Tauri',
+        plan_type: null,
+        primary_5h: null,
+        secondary_weekly: null,
+        min_5h_percent: null,
+        last_usage: null,
+        last_timestamp: null,
+        source_file: null,
+      },
+    };
+  }
+  return invoke<QuotasSnapshot>('get_quotas_snapshot');
+}
+
+export async function getActivityHeatmap(weeks = 26): Promise<ActivityHeatmapData> {
+  if (!isTauriRuntime()) {
+    return {
+      start_date: '',
+      end_date: '',
+      weeks,
+      days: [],
+      current_streak: 0,
+      best_streak: 0,
+      active_days: 0,
+      total_events: 0,
+      total_codex_tokens: 0,
+    };
+  }
+  return invoke<ActivityHeatmapData>('get_activity_heatmap', { weeks });
 }
 
 export async function cancelAgentTurn(slotId: string): Promise<void> {

@@ -36,8 +36,7 @@ impl SessionLogger {
     }
 
     pub fn vault_conversations_dir() -> PathBuf {
-        let base = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
-        base.join("Workspace/MyVault/03_Conversaciones")
+        crate::config::resolved_vault_path().join("03_Conversaciones")
     }
 
     pub fn log_event(

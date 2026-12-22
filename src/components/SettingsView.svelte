@@ -1,5 +1,6 @@
 <script lang="ts">
   import { hexWithHash } from '../lib/caelestia';
+  import { pickFolder } from '../lib/ipc';
   import { PERMISSION_OPTIONS, type CaelestiaScheme, type PermissionMode } from '../lib/types';
 
   interface Props {
@@ -10,12 +11,16 @@
     defaultDirector: 'agy' | 'codex';
     defaultPermission: PermissionMode;
     maxHops: number;
+    vaultPath: string;
+    configPath: string;
+    configSavedAt: string | null;
     onOpacityChange: (value: number) => void;
     onCaelestiaSyncChange: (enabled: boolean) => void;
     onFontSizeChange: (size: number) => void;
     onDirectorChange: (director: 'agy' | 'codex') => void;
     onPermissionChange: (permission: PermissionMode) => void;
     onMaxHopsChange: (hops: number) => void;
+    onVaultPathChange: (path: string) => void;
   }
 
   let {
@@ -26,15 +31,26 @@
     defaultDirector,
     defaultPermission,
     maxHops,
+    vaultPath,
+    configPath,
+    configSavedAt,
     onOpacityChange,
     onCaelestiaSyncChange,
     onFontSizeChange,
     onDirectorChange,
     onPermissionChange,
     onMaxHopsChange,
+    onVaultPathChange,
   }: Props = $props();
 
   let opacityPercent = $derived(Math.round(windowOpacity * 100));
+
+  async function handleBrowseVault() {
+    const picked = await pickFolder(vaultPath || undefined);
+    if (picked) {
+      onVaultPathChange(picked);
+    }
+  }
 
   const swatchKeys = [
     { key: 'primary', label: 'primary (agy)' },
@@ -186,6 +202,40 @@
             +
           </button>
         </div>
+      </div>
+    </div>
+
+    <div class="section-block">
+      <h2>Memoria compartida y persistencia</h2>
+
+      <div class="setting-row vault-row">
+        <div class="setting-copy">
+          <strong>Ruta de MyVault (SSOT)</strong>
+          <span>Carpeta raíz donde el Historial exporta resúmenes hacia <code>03_Conversaciones/</code>.</span>
+        </div>
+        <div class="path-control">
+          <input
+            type="text"
+            class="path-input"
+            value={vaultPath}
+            onchange={(e) => onVaultPathChange((e.currentTarget as HTMLInputElement).value)}
+            placeholder="/home/dey/Workspace/MyVault"
+            spellcheck="false"
+          />
+          <button type="button" class="browse-btn" onclick={() => void handleBrowseVault()}>
+            Elegir…
+          </button>
+        </div>
+      </div>
+
+      <div class="config-strip">
+        <div class="config-meta">
+          <span>Archivo de configuración:</span>
+          <code>{configPath}</code>
+        </div>
+        {#if configSavedAt}
+          <span class="saved-badge">Guardado {configSavedAt}</span>
+        {/if}
       </div>
     </div>
   </div>
@@ -424,5 +474,87 @@
     background: var(--primary);
     color: var(--on-primary);
     font-weight: 600;
+  }
+
+  .vault-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .path-control {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .path-input {
+    width: 240px;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+  }
+
+  .path-input:focus {
+    outline: none;
+    border-color: var(--primary);
+  }
+
+  .browse-btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 12px;
+    transition: background var(--transition-fast), color var(--transition-fast);
+  }
+
+  .browse-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .config-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 12px;
+    color: var(--text-secondary);
+  }
+
+  .config-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .config-meta code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .saved-badge {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--success);
+    flex-shrink: 0;
   }
 </style>

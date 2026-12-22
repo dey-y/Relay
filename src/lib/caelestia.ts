@@ -160,6 +160,21 @@ export function applyCaelestiaTheme(scheme: CaelestiaScheme, windowOpacity: numb
 
   root.style.setProperty('--success', `#${success}`);
   root.style.setProperty('--success-soft', `rgba(${hexToRgbTriplet(success, success)}, ${isLight ? '0.14' : '0.20'})`);
+
+  // Heatmap 5-level scale derived dynamically from Caelestia primary (agy/all) and tertiary (codex)
+  const primaryRgb = hexToRgbTriplet(primary, primary);
+  const tertiaryRgb = hexToRgbTriplet(tertiary, tertiary);
+  const outlineRgb = hexToRgbTriplet(outline, outline);
+  root.style.setProperty('--heat-0', `rgba(${outlineRgb}, ${isLight ? '0.14' : '0.16'})`);
+  root.style.setProperty('--heat-1', `rgba(${primaryRgb}, ${isLight ? '0.24' : '0.26'})`);
+  root.style.setProperty('--heat-2', `rgba(${primaryRgb}, ${isLight ? '0.46' : '0.48'})`);
+  root.style.setProperty('--heat-3', `rgba(${primaryRgb}, ${isLight ? '0.72' : '0.74'})`);
+  root.style.setProperty('--heat-4', `rgba(${primaryRgb}, ${isLight ? '0.96' : '0.98'})`);
+
+  root.style.setProperty('--heat-codex-1', `rgba(${tertiaryRgb}, ${isLight ? '0.24' : '0.26'})`);
+  root.style.setProperty('--heat-codex-2', `rgba(${tertiaryRgb}, ${isLight ? '0.46' : '0.48'})`);
+  root.style.setProperty('--heat-codex-3', `rgba(${tertiaryRgb}, ${isLight ? '0.72' : '0.74'})`);
+  root.style.setProperty('--heat-codex-4', `rgba(${tertiaryRgb}, ${isLight ? '0.96' : '0.98'})`);
 }
 
 export function buildXtermTheme(scheme: CaelestiaScheme): ITheme {
