@@ -2,6 +2,16 @@
 
 Aplicación de escritorio nativa (Tauri v2 + Rust + Svelte 5 + `portable-pty` + `xterm.js`) para trabajar con Antigravity (`agy`), Codex (`codex`) y terminales `fish` desde una interfaz unificada adaptada dinámicamente a Caelestia en NixOS + Hyprland.
 
+## Instalación local en NixOS / Hyprland (`Win+R`)
+
+Compila el binario *release* optimizado, instala los iconos vectoriales (`hicolor`) y registra la entrada de escritorio (`~/.local/share/applications/relay.desktop` + `~/.local/bin/relay`):
+
+```bash
+./scripts/install-local.sh
+```
+
+Tras instalar, puedes abrirlo directamente desde **`Win+R` → `relay`** (Caelestia launcher) o ejecutando `relay` / `relay .` desde cualquier terminal.
+
 ## Requisitos (NixOS)
 
 El entorno reproducible está definido en `flake.nix` (`rustc`, `cargo`, `cargo-tauri`, `nodejs_22`, `pnpm`, `webkitgtk_4_1`).

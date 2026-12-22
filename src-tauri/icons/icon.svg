@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Soft matte dark squircle background -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#25272e" />
+      <stop offset="55%" stop-color="#1b1c21" />
+      <stop offset="100%" stop-color="#131418" />
+    </linearGradient>
+
+    <!-- Subtle top sheen -->
+    <linearGradient id="sheenGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.09" />
+      <stop offset="38%" stop-color="#ffffff" stop-opacity="0.01" />
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.16" />
+    </linearGradient>
+
+    <!-- agy ring (slate blue / Caelestia primary) -->
+    <linearGradient id="agyGrad" x1="15%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#a8ccf0" />
+      <stop offset="55%" stop-color="#8fb3d4" />
+      <stop offset="100%" stop-color="#6d92b5" />
+    </linearGradient>
+
+    <!-- codex ring (soft lavender / Caelestia tertiary) -->
+    <linearGradient id="codexGrad" x1="15%" y1="15%" x2="85%" y2="85%">
+      <stop offset="0%" stop-color="#d8bce0" />
+      <stop offset="55%" stop-color="#c3a6cb" />
+      <stop offset="100%" stop-color="#9e80a8" />
+    </linearGradient>
+
+    <!-- Soft ambient glow behind rings -->
+    <radialGradient id="ambientGlow" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#9db8d9" stop-opacity="0.18" />
+      <stop offset="65%" stop-color="#c3a6cb" stop-opacity="0.06" />
+      <stop offset="100%" stop-color="#1b1c21" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Center relay spark glow -->
+    <radialGradient id="sparkGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f5f7fc" stop-opacity="0.95" />
+      <stop offset="45%" stop-color="#c8d9ec" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#8fb3d4" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- True transparent masks for seamless interlocking over-under weave -->
+    <!-- Mask for agy ring: cut clean gap at BOTTOM intersection where codex passes over -->
+    <mask id="agyWeaveMask">
+      <rect x="0" y="0" width="512" height="512" fill="white" />
+      <g clip-path="url(#bottomHalf)">
+        <circle cx="308" cy="256" r="98" fill="none" stroke="black" stroke-width="40" />
+      </g>
+    </mask>
+
+    <!-- Mask for codex ring: cut clean gap at TOP intersection where agy passes over -->
+    <mask id="codexWeaveMask">
+      <rect x="0" y="0" width="512" height="512" fill="white" />
+      <g clip-path="url(#topHalf)">
+        <circle cx="204" cy="256" r="98" fill="none" stroke="black" stroke-width="40" />
+      </g>
+    </mask>
+
+    <clipPath id="topHalf">
+      <rect x="0" y="0" width="512" height="256" />
+    </clipPath>
+    <clipPath id="bottomHalf">
+      <rect x="0" y="256" width="512" height="256" />
+    </clipPath>
+  </defs>
+
+  <!-- App squircle -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bgGrad)" />
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#sheenGrad)" />
+  <rect
+    x="26"
+    y="26"
+    width="460"
+    height="460"
+    rx="110"
+    fill="none"
+    stroke="#ffffff"
+    stroke-opacity="0.10"
+    stroke-width="3"
+  />
+
+  <!-- Soft ambient halo -->
+  <circle cx="256" cy="256" r="196" fill="url(#ambientGlow)" />
+
+  <!-- Left ring: agy (passes OVER at top, UNDER at bottom) -->
+  <circle
+    cx="204"
+    cy="256"
+    r="98"
+    fill="none"
+    stroke="url(#agyGrad)"
+    stroke-width="26"
+    mask="url(#agyWeaveMask)"
+  />
+
+  <!-- Right ring: codex (passes UNDER at top, OVER at bottom) -->
+  <circle
+    cx="308"
+    cy="256"
+    r="98"
+    fill="none"
+    stroke="url(#codexGrad)"
+    stroke-width="26"
+    mask="url(#codexWeaveMask)"
+  />
+
+  <!-- Subtle luminous relay node in the shared center -->
+  <circle cx="256" cy="256" r="24" fill="url(#sparkGlow)" />
+  <circle cx="256" cy="256" r="7.5" fill="#f4f6fa" />
+</svg>

@@ -1,6 +1,6 @@
 [package]
 name = "relay"
-version = "0.1.0"
+version = "0.4.0"
 description = "Relay — Orquestador de escritorio nativo para agy y codex"
 authors = ["dey"]
 edition = "2021"

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BIN_STORE="$HOME/.local/share/relay/bin"
+WRAPPER_BIN="$HOME/.local/bin/relay"
+APPS_DIR="$HOME/.local/share/applications"
+ICON_SCALABLE_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
+ICON_512_DIR="$HOME/.local/share/icons/hicolor/512x512/apps"
+ICON_128_DIR="$HOME/.local/share/icons/hicolor/128x128/apps"
+
+echo "[1/4] Compilando Relay en modo release (Tauri v2 + Svelte 5)..."
+cd "$REPO_DIR"
+nix develop -c cargo tauri build --no-bundle
+
+echo "[2/4] Instalando binario release en $BIN_STORE/relay..."
+mkdir -p "$BIN_STORE" "$HOME/.local/bin" "$APPS_DIR" \
+  "$ICON_SCALABLE_DIR" "$ICON_512_DIR" "$ICON_128_DIR"
+cp -f "$REPO_DIR/src-tauri/target/release/relay" "$BIN_STORE/relay"
+chmod +x "$BIN_STORE/relay"
+
+echo "[3/4] Generando lanzador nativo con entorno Nix en $WRAPPER_BIN..."
+GIO_MODS="$(nix develop -c bash -c 'printf %s "${GIO_EXTRA_MODULES:-}"')"
+NIX_XDG="$(nix develop -c bash -c 'printf %s "${XDG_DATA_DIRS:-}"')"
+
+cat > "$WRAPPER_BIN" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+export GIO_EXTRA_MODULES="${GIO_MODS}"
+export XDG_DATA_DIRS="${NIX_XDG}:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export PATH="\$HOME/.gemini/antigravity/bin:\$HOME/.config/Antigravity/bin:\$HOME/.local/bin:\$HOME/.nix-profile/bin:/etc/profiles/per-user/\$USER/bin:/run/current-system/sw/bin:\$PATH"
+exec "$BIN_STORE/relay" "\$@"
+EOF
+chmod +x "$WRAPPER_BIN"
+
+echo "[4/4] Instalando iconos y entrada de escritorio (Win+R / Caelestia)..."
+cp -f "$REPO_DIR/src-tauri/icons/icon.svg" "$ICON_SCALABLE_DIR/relay.svg"
+cp -f "$REPO_DIR/src-tauri/icons/icon.png" "$ICON_512_DIR/relay.png"
+cp -f "$REPO_DIR/src-tauri/icons/128x128.png" "$ICON_128_DIR/relay.png"
+
+cat > "$APPS_DIR/relay.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Relay
+GenericName=Orquestador Dual IA
+Comment=Interfaz nativa para colaborar con agy, codex y terminales fish
+Exec=$WRAPPER_BIN
+Icon=relay
+Terminal=false
+Categories=Development;Utility;
+Keywords=ai;ia;agy;codex;antigravity;dual;terminal;mcp;relay;
+StartupNotify=true
+StartupWMClass=relay
+EOF
+
+command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APPS_DIR" || true
+command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -f -t "$HOME/.local/share/icons/hicolor" || true
+
+echo "Listo: ya puedes abrir Relay desde Win+R (Caelestia) o ejecutando 'relay' en terminal."
