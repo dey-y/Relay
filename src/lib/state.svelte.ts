@@ -1501,6 +1501,8 @@ export class RelayState {
     slot.isBusy = true;
     slot.status = 'running';
 
+    const mirroredInChat = attachMcp && tab.collabMode === 'team' && slot.kind === tab.director;
+
     slot.turns.push({
       id: makeId('turn'),
       ts: nowTime(),
@@ -1511,6 +1513,7 @@ export class RelayState {
       status: 'running',
       errorMessage: null,
       deniedActions: [],
+      mirroredInChat,
       inputTokens: null,
       outputTokens: null,
       durationMs: null,

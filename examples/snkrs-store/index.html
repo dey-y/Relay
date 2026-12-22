@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ATELIER SNKRS — Archivo de Jordan 1, Dunk SB y Jordan 4</title>
+    <meta
+      name="description"
+      content="Boutique online de sneakers seleccionadas: Air Jordan 1 Low, Mid y High, Nike SB Dunk Low y Air Jordan 4."
+    />
+    <link rel="stylesheet" href="./css/styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="#top" class="brand" aria-label="Atelier SNKRS inicio">
+          <span class="brand-mark" aria-hidden="true">AS</span>
+          <span class="brand-text">
+            <strong>ATELIER SNKRS</strong>
+            <small>Archive &amp; Drops</small>
+          </span>
+        </a>
+
+        <nav class="header-nav" aria-label="Navegación principal">
+          <a href="#catalogo">Catálogo</a>
+          <a href="#autenticidad">Autenticidad</a>
+        </nav>
+
+        <button
+          id="cart-toggle"
+          class="cart-trigger"
+          type="button"
+          aria-controls="cart-drawer"
+          aria-expanded="false"
+        >
+          <span>Bolsa</span>
+          <span id="cart-count" class="cart-count" aria-label="Artículos en el carrito">0</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <p class="eyebrow">Selección verificada · Envío gratis desde 250 €</p>
+            <h1>Siluetas de archivo para rotación diaria.</h1>
+            <p class="hero-lead">
+              Curaduría de pares auténticos en talla EU: Air Jordan 1 en corte Low, Mid y High,
+              Nike SB Dunk Low de colaboración y Air Jordan 4 clásicos.
+            </p>
+            <div class="hero-actions">
+              <a href="#catalogo" class="btn-primary">Explorar catálogo</a>
+              <span class="hero-note">10 pares · Verificación en 12 puntos</span>
+            </div>
+          </div>
+
+          <div class="hero-metrics" aria-label="Resumen de colección">
+            <div class="metric-row">
+              <span class="metric-label">Air Jordan 1</span>
+              <span class="metric-value">High · Mid · Low</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-label">Nike SB</span>
+              <span class="metric-value">Dunk Low Pro</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-label">Air Jordan 4</span>
+              <span class="metric-value">Retro &amp; SB</span>
+            </div>
+            <div class="metric-row">
+              <span class="metric-label">Tallas EU</span>
+              <span class="metric-value">38 — 46</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="catalogo" class="catalog-section" aria-labelledby="catalog-heading">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <h2 id="catalog-heading">Catálogo disponible</h2>
+              <p id="catalog-count" class="catalog-count">10 pares</p>
+            </div>
+
+            <div class="toolbar-controls">
+              <label class="search-field" for="search-input">
+                <span class="sr-only">Buscar zapatillas</span>
+                <input
+                  id="search-input"
+                  type="search"
+                  placeholder="Buscar modelo, colorway o SKU…"
+                  autocomplete="off"
+                />
+              </label>
+
+              <label class="sort-field" for="sort-select">
+                <span class="sr-only">Ordenar catálogo</span>
+                <select id="sort-select">
+                  <option value="featured">Destacados</option>
+                  <option value="price-asc">Precio: menor a mayor</option>
+                  <option value="price-desc">Precio: mayor a menor</option>
+                  <option value="name-asc">Nombre: A–Z</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div id="filter-bar" class="filter-bar" role="group" aria-label="Filtrar por silueta">
+            <button type="button" class="filter-chip" data-filter="all" aria-pressed="true">
+              Todos
+            </button>
+            <button type="button" class="filter-chip" data-filter="jordan-1-high" aria-pressed="false">
+              Jordan 1 High
+            </button>
+            <button type="button" class="filter-chip" data-filter="jordan-1-mid" aria-pressed="false">
+              Jordan 1 Mid
+            </button>
+            <button type="button" class="filter-chip" data-filter="jordan-1-low" aria-pressed="false">
+              Jordan 1 Low
+            </button>
+            <button type="button" class="filter-chip" data-filter="dunk-sb" aria-pressed="false">
+              Dunk SB
+            </button>
+            <button type="button" class="filter-chip" data-filter="jordan-4" aria-pressed="false">
+              Jordan 4
+            </button>
+          </div>
+
+          <div id="catalog-grid" class="catalog-grid" aria-live="polite"></div>
+
+          <div id="empty-state" class="empty-state" hidden>
+            <p>No encontramos pares que coincidan con tu búsqueda o filtro actual.</p>
+            <button id="reset-filters-btn" type="button" class="btn-ghost">
+              Mostrar todo el catálogo
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section id="autenticidad" class="trust-section">
+        <div class="container trust-grid">
+          <article class="trust-item">
+            <span class="trust-index">01</span>
+            <h3>Inspección física</h3>
+            <p>
+              Cada par pasa control de costuras, etiqueta de talla, caja original y luz UV antes de
+              salir de archivo.
+            </p>
+          </article>
+          <article class="trust-item">
+            <span class="trust-index">02</span>
+            <h3>Envío asegurado</h3>
+            <p>
+              Entrega en doble caja protectora en 24/48h. Envío gratuito automático a partir de
+              250 €.
+            </p>
+          </article>
+          <article class="trust-item">
+            <span class="trust-index">03</span>
+            <h3>Cambios sencillos</h3>
+            <p>
+              14 días para cambio de talla EU o devolución siempre que conserve el precinto de
+              autenticidad.
+            </p>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <p>ATELIER SNKRS · Demo colaborativa creada con Relay (agy × codex)</p>
+        <p class="footer-mono">J1 HIGH / MID / LOW · DUNK SB · JORDAN 4</p>
+      </div>
+    </footer>
+
+    <!-- Product Detail & Size Selector Modal -->
+    <div
+      id="product-modal"
+      class="modal-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title"
+      aria-hidden="true"
+      hidden
+    >
+      <div class="modal-dialog">
+        <button id="modal-close" class="icon-close" type="button" aria-label="Cerrar detalle">
+          ×
+        </button>
+        <div id="modal-content" class="modal-content"></div>
+      </div>
+    </div>
+
+    <!-- Cart Drawer -->
+    <div id="cart-backdrop" class="cart-backdrop" hidden></div>
+    <aside
+      id="cart-drawer"
+      class="cart-drawer"
+      aria-label="Bolsa de compra"
+      aria-hidden="true"
+    >
+      <div class="drawer-header">
+        <h2>Tu bolsa</h2>
+        <button id="cart-close" class="icon-close" type="button" aria-label="Cerrar bolsa">
+          ×
+        </button>
+      </div>
+
+      <div id="cart-items" class="cart-items"></div>
+
+      <div class="drawer-footer">
+        <div class="summary-row">
+          <span>Subtotal</span>
+          <strong id="cart-subtotal">0 €</strong>
+        </div>
+        <div class="summary-row">
+          <span>Envío</span>
+          <span id="cart-shipping">Gratis</span>
+        </div>
+        <div class="summary-row summary-total">
+          <span>Total</span>
+          <strong id="cart-total">0 €</strong>
+        </div>
+
+        <button id="checkout-btn" type="button" class="btn-primary btn-block">
+          Finalizar pedido
+        </button>
+        <p id="checkout-feedback" class="checkout-feedback" role="status" hidden></p>
+      </div>
+    </aside>
+
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

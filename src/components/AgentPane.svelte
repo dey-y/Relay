@@ -320,7 +320,22 @@
               </div>
             {/if}
 
-            {#if turn.responseText}
+            {#if turn.mirroredInChat}
+              {#if turn.status === 'running'}
+                <div class="thinking-row">
+                  <span class={['thinking-dot', slot.kind]}></span>
+                  <span>
+                    {turn.tools.some((t) => t.status === 'running')
+                      ? 'Ejecutando herramienta…'
+                      : turn.responseText
+                        ? 'Respondiendo en Chat…'
+                        : 'Pensando…'}
+                  </span>
+                </div>
+              {:else if turn.responseText}
+                <div class="chat-routed-note">↗ Respuesta enviada al Centro de mando (Chat)</div>
+              {/if}
+            {:else if turn.responseText}
               <div class="turn-response">
                 {@html renderMarkdown(turn.responseText)}
               </div>
@@ -917,6 +932,12 @@
     gap: 8px;
     font-size: 12px;
     color: var(--text-secondary);
+  }
+
+  .chat-routed-note {
+    font-size: 11.5px;
+    color: var(--muted);
+    font-style: italic;
   }
 
   .thinking-dot {

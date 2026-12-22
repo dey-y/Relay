@@ -33,3 +33,4 @@ nix develop -c cargo test --manifest-path src-tauri/Cargo.toml
 ## Ejemplos
 
 - [`examples/first-dual-portfolio/`](examples/first-dual-portfolio/README.md): primera prueba real ejecutada en vivo en **Modo Equipo** (`agy` ★ Director + `codex` Colaborador), incluyendo el reparto de tareas, el contrato compartido vía `relay_bus`, el código generado y su verificador automático.
+- [`examples/snkrs-store/`](examples/snkrs-store/README.md): segunda prueba real en **Modo Equipo** ya con comunicación MCP bidireccional completa (`agy ↔ codex`), tienda de sneakers con catálogo de 10 pares (J1 High/Mid/Low, Dunk SB, J4), SVGs por silueta, filtros, selector de talla EU y carrito persistente verificado.

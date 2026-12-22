@@ -189,6 +189,7 @@ export interface AgentTurn {
   status: 'running' | 'done' | 'error' | 'cancelled';
   errorMessage: string | null;
   deniedActions: string[];
+  mirroredInChat?: boolean;
   inputTokens: number | null;
   outputTokens: number | null;
   durationMs: number | null;
