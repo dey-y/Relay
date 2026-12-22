@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="es" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="Portfolio de Mateo Soler — Ingeniero de Producto y Arquitecto Frontend especializado en sistemas de diseño, aplicaciones web rápidas y herramientas para equipos de desarrollo."
+    />
+    <title>Mateo Soler — Ingeniero de Producto &amp; Arquitecto Frontend</title>
+    <link rel="stylesheet" href="./css/tokens.css" />
+    <link rel="stylesheet" href="./css/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#contenido-principal">Saltar al contenido</a>
+
+    <header class="site-header" id="inicio">
+      <div class="container site-header__inner">
+        <a class="brand" href="#inicio" aria-label="Inicio — Mateo Soler">
+          <span class="brand__mark" aria-hidden="true">MS</span>
+          <span class="brand__name">Mateo Soler</span>
+        </a>
+
+        <nav class="site-nav" id="site-nav" aria-label="Navegación principal">
+          <a class="site-nav__link" href="#proyectos">Proyectos</a>
+          <a class="site-nav__link" href="#experiencia">Experiencia</a>
+          <a class="site-nav__link" href="#sobre-mi">Sobre mí</a>
+          <a class="site-nav__link" href="#contacto">Contacto</a>
+        </nav>
+
+        <div class="site-header__actions">
+          <button
+            type="button"
+            id="theme-toggle"
+            class="theme-toggle"
+            aria-pressed="false"
+            aria-label="Cambiar entre modo claro y oscuro"
+          >
+            <span class="theme-toggle__dot" aria-hidden="true"></span>
+            <span class="theme-toggle__label">Oscuro</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="contenido-principal">
+      <!-- HERO -->
+      <section class="hero section" aria-labelledby="hero-title">
+        <div class="container hero__grid">
+          <div class="hero__intro">
+            <p class="eyebrow">
+              <span class="status-dot" aria-hidden="true"></span>
+              Madrid · Remoto · Disponible para proyectos selectos Q2
+            </p>
+            <h1 id="hero-title" class="hero__title">
+              Diseño y construyo interfaces web duraderas, claras y rápidas.
+            </h1>
+            <p class="hero__lead">
+              Soy <strong>Mateo Soler</strong>, Ingeniero de Producto y Arquitecto Frontend con más
+              de 8 años ayudando a equipos técnicos a convertir flujos complejos en sistemas de
+              diseño sólidos y aplicaciones sin fricción.
+            </p>
+
+            <div class="hero__actions">
+              <a class="btn btn--primary" href="#proyectos">Explorar proyectos</a>
+              <a class="btn btn--ghost" href="#contacto">Hablemos</a>
+            </div>
+          </div>
+
+          <aside class="hero__aside" aria-label="Indicadores clave">
+            <p class="hero__aside-label">Impacto reciente</p>
+            <div class="metrics-grid" id="hero-metrics">
+              <div class="metric-item" data-metric="0">
+                <strong>8+</strong>
+                <span>Años en producto web</span>
+              </div>
+              <div class="metric-item" data-metric="1">
+                <strong>30+</strong>
+                <span>Equipos y productos</span>
+              </div>
+              <div class="metric-item" data-metric="2">
+                <strong>99</strong>
+                <span>Score Lighthouse</span>
+              </div>
+              <div class="metric-item" data-metric="3">
+                <strong>AA+</strong>
+                <span>Accesibilidad verificada</span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- PROYECTOS -->
+      <section class="section section--bordered" id="proyectos" aria-labelledby="proyectos-title">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">Selección de casos</p>
+              <h2 id="proyectos-title" class="section-head__title">Proyectos destacados</h2>
+            </div>
+            <p class="section-head__desc">
+              Trabajo reciente en sistemas de diseño, aplicaciones web de alta densidad y
+              herramientas internas para ingeniería.
+            </p>
+          </div>
+
+          <div
+            class="filters"
+            id="project-filters"
+            role="group"
+            aria-label="Filtrar proyectos por categoría"
+          >
+            <!-- Botones generados por app.js -->
+          </div>
+
+          <div class="projects-grid" id="projects-grid" aria-live="polite">
+            <!-- Tarjetas generadas por app.js -->
+          </div>
+        </div>
+      </section>
+
+      <!-- EXPERIENCIA Y CAPACIDADES -->
+      <section class="section section--bordered" id="experiencia" aria-labelledby="experiencia-title">
+        <div class="container">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">Trayectoria</p>
+              <h2 id="experiencia-title" class="section-head__title">Experiencia y capacidades</h2>
+            </div>
+            <p class="section-head__desc">
+              Liderazgo técnico cercano al diseño, arquitectura frontend mantenible y mentoría de
+              equipos multidisciplinares.
+            </p>
+          </div>
+
+          <div class="experience-layout">
+            <ol class="experience-list" id="experience-list">
+              <!-- Renderizado por app.js -->
+            </ol>
+
+            <aside class="skills-panel" aria-labelledby="skills-title">
+              <h3 id="skills-title" class="skills-panel__title">Stack y especialidad</h3>
+              <div class="skills-grid" id="skills-grid">
+                <!-- Renderizado por app.js -->
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <!-- SOBRE MÍ Y TESTIMONIOS -->
+      <section class="section section--bordered" id="sobre-mi" aria-labelledby="sobre-mi-title">
+        <div class="container">
+          <div class="about-layout">
+            <div class="about-copy">
+              <p class="eyebrow">Filosofía</p>
+              <h2 id="sobre-mi-title" class="section-head__title">
+                Menos ruido visual, mejor arquitectura.
+              </h2>
+              <p>
+                Creo en el software que respeta el tiempo de quien lo usa. Mi enfoque combina
+                fundamentos sólidos de plataforma web (HTML semántico, CSS moderno, rendimiento real
+                y accesibilidad) con sistemas de componentes bien documentados que permiten a los
+                equipos iterar sin deuda visual.
+              </p>
+              <p>
+                Cuando no estoy refinando microinteracciones o reduciendo latencia de renderizado,
+                documentando decisiones técnicas o colaborando con diseño en prototipos reales en
+                navegador, suelo escribir sobre arquitectura frontend y tipografía digital.
+              </p>
+            </div>
+
+            <div class="about-principles">
+              <h3 class="about-principles__title">Principios de trabajo</h3>
+              <ul class="principles-list">
+                <li>
+                  <strong>Claridad antes que adorno:</strong> cada elemento en pantalla responde a
+                  una decisión del usuario.
+                </li>
+                <li>
+                  <strong>Accesibilidad de serie:</strong> navegación por teclado, contraste AA+ y
+                  semántica nativa desde el primer commit.
+                </li>
+                <li>
+                  <strong>Rendimiento medible:</strong> presupuestos estrictos de carga, cero
+                  dependencias innecesarias y métricas reales.
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="testimonials-block" aria-labelledby="testimonials-title">
+            <h3 id="testimonials-title" class="testimonials-block__title">
+              Lo que dicen equipos con los que trabajé
+            </h3>
+            <div class="testimonials-grid" id="testimonials-grid">
+              <!-- Renderizado por app.js -->
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CONTACTO -->
+      <section class="section section--bordered" id="contacto" aria-labelledby="contacto-title">
+        <div class="container contact-layout">
+          <div class="contact-info">
+            <p class="eyebrow">Contacto</p>
+            <h2 id="contacto-title" class="section-head__title">¿Construimos algo juntos?</h2>
+            <p class="contact-info__lead">
+              Disponible para consultoría de arquitectura frontend, sistemas de diseño o liderazgo
+              técnico de producto. Suelo responder en menos de 24 horas laborables.
+            </p>
+
+            <dl class="contact-details">
+              <div>
+                <dt>Correo directo</dt>
+                <dd><a href="mailto:hola@mateosoler.dev">hola@mateosoler.dev</a></dd>
+              </div>
+              <div>
+                <dt>Ubicación</dt>
+                <dd>Madrid, España (CET · Remoto global)</dd>
+              </div>
+              <div>
+                <dt>Perfiles</dt>
+                <dd class="contact-links">
+                  <a href="https://github.com/mateosoler-dev" target="_blank" rel="noreferrer">
+                    GitHub
+                  </a>
+                  <span aria-hidden="true">·</span>
+                  <a
+                    href="https://linkedin.com/in/mateosoler-dev"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    LinkedIn
+                  </a>
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          <form class="contact-form" id="contact-form" novalidate>
+            <div class="field">
+              <label class="field__label" for="contact-name">Nombre</label>
+              <input
+                class="field__input"
+                id="contact-name"
+                name="name"
+                type="text"
+                autocomplete="name"
+                placeholder="Tu nombre"
+                required
+              />
+              <span class="field__error" aria-live="polite"></span>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="contact-email">Correo electrónico</label>
+              <input
+                class="field__input"
+                id="contact-email"
+                name="email"
+                type="email"
+                autocomplete="email"
+                placeholder="tu@empresa.com"
+                required
+              />
+              <span class="field__error" aria-live="polite"></span>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="contact-subject">Asunto</label>
+              <input
+                class="field__input"
+                id="contact-subject"
+                name="subject"
+                type="text"
+                placeholder="Sistema de diseño, auditoría frontend, producto..."
+                required
+              />
+              <span class="field__error" aria-live="polite"></span>
+            </div>
+
+            <div class="field">
+              <label class="field__label" for="contact-message">Mensaje</label>
+              <textarea
+                class="field__input field__textarea"
+                id="contact-message"
+                name="message"
+                rows="4"
+                placeholder="Cuéntame brevemente el contexto, objetivos y plazos."
+                required
+              ></textarea>
+              <span class="field__error" aria-live="polite"></span>
+            </div>
+
+            <div class="contact-form__footer">
+              <button class="btn btn--primary" type="submit">Enviar mensaje</button>
+              <p id="form-status" class="form-status" role="status" aria-live="polite"></p>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container site-footer__inner">
+        <p class="site-footer__copy">© 2026 Mateo Soler. Diseñado con HTML, CSS y JS nativos.</p>
+        <a class="site-footer__top" href="#inicio">Volver arriba ↑</a>
+      </div>
+    </footer>
+
+    <!-- MODAL DE CASO DE ESTUDIO -->
+    <div
+      id="project-modal"
+      class="modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title"
+      hidden
+    >
+      <div class="modal__backdrop" data-close-modal></div>
+      <div class="modal__panel" role="document">
+        <button
+          type="button"
+          id="modal-close"
+          class="modal__close"
+          data-close-modal
+          aria-label="Cerrar detalle del proyecto"
+        >
+          Cerrar ✕
+        </button>
+        <div id="modal-body" class="modal__body">
+          <!-- Contenido inyectado por app.js -->
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./js/app.js"></script>
+  </body>
+</html>

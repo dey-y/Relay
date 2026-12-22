@@ -27,5 +27,9 @@ cargo tauri dev -- -- /ruta/al/proyecto
 ```bash
 nix develop -c pnpm check
 nix develop -c pnpm build
-nix develop -c cargo check --manifest-path src-tauri/Cargo.toml
+nix develop -c cargo test --manifest-path src-tauri/Cargo.toml
 ```
+
+## Ejemplos
+
+- [`examples/first-dual-portfolio/`](examples/first-dual-portfolio/README.md): primera prueba real ejecutada en vivo en **Modo Equipo** (`agy` ★ Director + `codex` Colaborador), incluyendo el reparto de tareas, el contrato compartido vía `relay_bus`, el código generado y su verificador automático.

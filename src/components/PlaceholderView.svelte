@@ -1,6 +1,6 @@
 <script lang="ts">
   interface Props {
-    section: 'quotas' | 'activity' | 'history';
+    section: 'quotas' | 'activity';
     onBackToWork: () => void;
   }
 
@@ -59,7 +59,7 @@
           <span class="ring-label">codex · ventana 5h / semanal</span>
         </div>
       </div>
-    {:else if section === 'activity'}
+    {:else}
       <header class="head">
         <span class="phase-tag">Fase 3</span>
         <h1>Mapa de calor de actividad</h1>
@@ -78,16 +78,6 @@
         <span class="cell l4"></span>
         <span class="scale-label">Más</span>
       </div>
-    {:else}
-      <header class="head">
-        <span class="phase-tag">Fase 2</span>
-        <h1>Historial cronológico</h1>
-        <p>
-          Trazas estructuradas guardadas fuera de Git y fuera de Obsidian en
-          <code>~/.local/share/relay/sessions/&lt;proyecto&gt;/</code> (<code>.jsonl</code> + <code>.log</code>),
-          con exportación manual en un clic hacia <code>MyVault/03_Conversaciones/</code>.
-        </p>
-      </header>
     {/if}
 
     <div>

@@ -2,19 +2,26 @@ mod adapters;
 mod agents;
 mod caelestia;
 mod complete;
+mod history;
+mod mcp;
 mod pty;
 
 use adapters::{AgentKind, PermissionMode};
 use agents::{AgentDefaults, AgentRunner};
 use caelestia::CaelestiaScheme;
 use complete::CompletionResponse;
+use history::{SessionLogger, SessionSummary};
+use mcp::{BusMessage, McpBroker, PlanProposal};
 use pty::{PtyManager, SpawnedPty};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use tauri::{AppHandle, Manager, RunEvent, State};
 
 struct AppState {
     pty: PtyManager,
     agents: AgentRunner,
+    history: SessionLogger,
+    mcp: OnceLock<McpBroker>,
     initial_cwd: String,
 }
 
@@ -26,6 +33,40 @@ fn get_initial_cwd(state: State<'_, AppState>) -> String {
 #[tauri::command]
 fn get_caelestia_scheme() -> CaelestiaScheme {
     caelestia::load_scheme()
+}
+
+#[tauri::command]
+fn get_mcp_port(state: State<'_, AppState>) -> u16 {
+    state.mcp.get().map(|m| m.port()).unwrap_or(0)
+}
+
+#[tauri::command]
+fn mcp_reset_tab(state: State<'_, AppState>, tab_id: String) {
+    if let Some(broker) = state.mcp.get() {
+        broker.reset_tab(&tab_id);
+    }
+}
+
+#[tauri::command]
+fn mcp_seed_plan(state: State<'_, AppState>, plan: PlanProposal) {
+    if let Some(broker) = state.mcp.get() {
+        broker.seed_approved_plan(plan);
+    }
+}
+
+#[tauri::command]
+fn mcp_post_mastermind(
+    state: State<'_, AppState>,
+    tab_id: String,
+    to: String,
+    msg_type: String,
+    body: String,
+) -> Result<BusMessage, String> {
+    let broker = state
+        .mcp
+        .get()
+        .ok_or_else(|| "Broker MCP no inicializado".to_string())?;
+    Ok(broker.post_mastermind_message(&tab_id, &to, &msg_type, &body))
 }
 
 #[tauri::command]
@@ -80,6 +121,7 @@ fn get_agent_defaults() -> AgentDefaults {
 fn run_agent_turn(
     app: AppHandle,
     state: State<'_, AppState>,
+    tab_id: String,
     slot_id: String,
     kind: AgentKind,
     permission: PermissionMode,
@@ -87,16 +129,63 @@ fn run_agent_turn(
     session_id: Option<String>,
     model: Option<String>,
     effort: Option<String>,
+    attach_mcp: bool,
     prompt: String,
 ) -> Result<(), String> {
+    let mcp_url = if attach_mcp {
+        let agent_name = match kind {
+            AgentKind::Agy => "agy",
+            AgentKind::Codex => "codex",
+            AgentKind::Fish => "fish",
+        };
+        state.mcp.get().map(|b| {
+            if kind == AgentKind::Agy {
+                b.register_agy_mcp(&tab_id);
+            }
+            b.url_for(&tab_id, agent_name)
+        })
+    } else {
+        None
+    };
+
     state.agents.run_turn(
-        app, slot_id, kind, permission, cwd, session_id, model, effort, prompt,
+        app, slot_id, kind, permission, cwd, session_id, model, effort, mcp_url, prompt,
     )
 }
 
 #[tauri::command]
 fn cancel_agent_turn(state: State<'_, AppState>, slot_id: String) -> Result<(), String> {
     state.agents.cancel(&slot_id)
+}
+
+#[tauri::command]
+fn log_session_event(
+    state: State<'_, AppState>,
+    tab_id: String,
+    workspace: String,
+    kind: String,
+    actor: String,
+    summary: String,
+    details: Option<String>,
+) -> Result<(), String> {
+    state
+        .history
+        .log_event(&tab_id, &workspace, &kind, &actor, &summary, details.as_deref())
+}
+
+#[tauri::command]
+fn list_history_sessions() -> Vec<SessionSummary> {
+    SessionLogger::list_sessions()
+}
+
+#[tauri::command]
+fn read_history_session(log_path: String) -> Result<String, String> {
+    SessionLogger::read_session_log(&log_path)
+}
+
+#[tauri::command]
+fn export_session_to_vault(log_path: String, topic: String) -> Result<String, String> {
+    SessionLogger::export_to_vault(&log_path, &topic)
 }
 
 fn resolve_initial_cwd() -> String {
@@ -108,7 +197,6 @@ fn resolve_initial_cwd() -> String {
         .and_then(|p| p.canonicalize().ok());
 
     let fallback_cwd = std::env::current_dir().ok().map(|dir| {
-        // When launched via `cargo tauri dev`, Cargo runs with cwd = `<repo>/src-tauri`.
         if dir.file_name().and_then(|n| n.to_str()) == Some("src-tauri") {
             if let Some(parent) = dir.parent() {
                 if parent.join("package.json").is_file() {
@@ -131,6 +219,7 @@ fn resolve_initial_cwd() -> String {
 pub fn run() {
     let pty = PtyManager::default();
     let agents = AgentRunner::default();
+    let history = SessionLogger::default();
     let initial_cwd = resolve_initial_cwd();
 
     let app = tauri::Builder::default()
@@ -138,15 +227,26 @@ pub fn run() {
         .manage(AppState {
             pty,
             agents,
+            history,
+            mcp: OnceLock::new(),
             initial_cwd,
         })
         .setup(|app| {
             caelestia::start_watcher(app.handle().clone());
+            if let Ok(broker) = McpBroker::start(app.handle().clone()) {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = state.mcp.set(broker);
+                }
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_initial_cwd,
             get_caelestia_scheme,
+            get_mcp_port,
+            mcp_reset_tab,
+            mcp_seed_plan,
+            mcp_post_mastermind,
             spawn_pty,
             write_pty,
             send_prompt,
@@ -155,7 +255,11 @@ pub fn run() {
             complete_input,
             get_agent_defaults,
             run_agent_turn,
-            cancel_agent_turn
+            cancel_agent_turn,
+            log_session_event,
+            list_history_sessions,
+            read_history_session,
+            export_session_to_vault
         ])
         .build(tauri::generate_context!())
         .expect("error al inicializar Relay");
@@ -166,6 +270,7 @@ pub fn run() {
                 state.pty.kill_all();
                 state.agents.cancel_all();
             }
+            McpBroker::unregister_agy_mcp();
         }
     });
 }

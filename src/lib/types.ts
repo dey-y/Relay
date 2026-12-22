@@ -34,7 +34,94 @@ export type ChatSide = 'left' | 'right';
 
 export type DualRunState = 'idle' | 'running' | 'paused';
 
+export type CollaborationMode = 'manual' | 'team';
+
+export type TeamPhase =
+  | 'idle'
+  | 'planning'
+  | 'awaiting_approval'
+  | 'executing'
+  | 'paused'
+  | 'waiting_mastermind'
+  | 'completed';
+
 export type TerminalStatus = 'starting' | 'running' | 'exited' | 'error';
+
+export interface PlanTask {
+  id: string;
+  owner: string;
+  title: string;
+  details: string;
+  status: string;
+  summary: string;
+}
+
+export interface PlanProposal {
+  tab_id: string;
+  director: string;
+  goal: string;
+  summary: string;
+  tasks: PlanTask[];
+  contracts: string[];
+}
+
+export interface BusMessage {
+  id: number;
+  tab_id: string;
+  ts: string;
+  from: string;
+  to: string;
+  msg_type: string;
+  task_id: string | null;
+  body: string;
+}
+
+export interface BusContract {
+  tab_id: string;
+  name: string;
+  spec: string;
+  author: string;
+  ts: string;
+}
+
+export interface FileLock {
+  path: string;
+  owner: string;
+}
+
+export interface MastermindQuestion {
+  id: string;
+  tab_id: string;
+  from: string;
+  question: string;
+  context: string | null;
+  ts: string;
+}
+
+export type McpBusEvent =
+  | { kind: 'plan_proposed'; plan: PlanProposal }
+  | { kind: 'message'; message: BusMessage }
+  | { kind: 'contract'; contract: BusContract }
+  | {
+      kind: 'task_updated';
+      tab_id: string;
+      task_id: string;
+      status: string;
+      summary: string;
+      by: string;
+    }
+  | { kind: 'locks_changed'; tab_id: string; locks: FileLock[] }
+  | { kind: 'mastermind_question'; question: MastermindQuestion };
+
+export interface SessionSummary {
+  id: string;
+  project: string;
+  filename: string;
+  log_path: string;
+  jsonl_path: string;
+  size_bytes: number;
+  modified_epoch: number;
+}
 
 export interface CaelestiaScheme {
   name: string;
@@ -161,7 +248,7 @@ export interface TerminalSlot {
 export interface ChatMessage {
   id: string;
   ts: string;
-  role: 'user' | 'system';
+  role: 'user' | 'system' | 'director';
   target: string;
   permission?: PermissionMode;
   cwd?: string;
@@ -182,12 +269,25 @@ export interface WorkspaceTab {
   cwd: string;
   director: 'agy' | 'codex';
   permission: PermissionMode;
+  collabMode: CollaborationMode;
+  teamPhase: TeamPhase;
   dualRunState: DualRunState;
   maximizedSlotId: string | null;
   activeSlotId: string | null;
   layoutTree: LayoutNode | null;
   terminals: TerminalSlot[];
   liveCommands: LiveCommandRecord[];
+  pendingPlan: PlanProposal | null;
+  approvedPlan: PlanProposal | null;
+  tasks: PlanTask[];
+  busMessages: BusMessage[];
+  contracts: BusContract[];
+  locks: FileLock[];
+  pendingQuestion: MastermindQuestion | null;
+  unreadAgentMessages: number;
+  hopCount: number;
+  consecutiveErrors: number;
+  pendingWakeups: ('agy' | 'codex')[];
   messages: ChatMessage[];
   activity: ActivityEntry[];
 }

@@ -285,6 +285,7 @@ impl AgentRunner {
         session_id: Option<String>,
         model: Option<String>,
         effort: Option<String>,
+        mcp_url: Option<String>,
         prompt: String,
     ) -> Result<(), String> {
         if kind == AgentKind::Fish {
@@ -302,6 +303,7 @@ impl AgentRunner {
             session_id.as_deref(),
             model.as_deref(),
             effort.as_deref(),
+            mcp_url.as_deref(),
             &prompt,
         );
 
@@ -479,18 +481,35 @@ fn build_structured_command(
     session_id: Option<&str>,
     model: Option<&str>,
     effort: Option<&str>,
+    mcp_url: Option<&str>,
     prompt: &str,
 ) -> (Command, Option<String>) {
     match kind {
         AgentKind::Agy => {
             let mut cmd = Command::new("agy");
+            let has_mcp = mcp_url.filter(|s| !s.trim().is_empty()).is_some();
+            if has_mcp {
+                // Boot embedded language server so agy immediately reads relay_bus from ~/.gemini/config/mcp_config.json
+                cmd.arg("--no-server");
+            }
             match permission {
                 PermissionMode::Plan => {
                     cmd.args(["--mode", "plan"]);
+                    if has_mcp {
+                        // Allow non-interactive MCP tool calls (e.g. propose_plan) while staying in Plan mode
+                        cmd.arg("--dangerously-skip-permissions");
+                    }
                 }
-                PermissionMode::Ask => {}
+                PermissionMode::Ask => {
+                    if has_mcp {
+                        cmd.arg("--dangerously-skip-permissions");
+                    }
+                }
                 PermissionMode::AutoEdit => {
                     cmd.args(["--mode", "accept-edits"]);
+                    if has_mcp {
+                        cmd.arg("--dangerously-skip-permissions");
+                    }
                 }
                 PermissionMode::Autonomous => {
                     cmd.args(["--mode", "auto", "--dangerously-skip-permissions"]);
@@ -563,6 +582,14 @@ fn build_structured_command(
             }
             if let Some(e) = effort.filter(|s| !s.trim().is_empty()) {
                 cmd.args(["-c", &format!("model_reasoning_effort=\"{}\"", e.trim())]);
+            }
+            if let Some(url) = mcp_url.filter(|s| !s.trim().is_empty()) {
+                cmd.args([
+                    "-c",
+                    &format!("mcp_servers.relay_bus.url=\"{url}\""),
+                    "-c",
+                    "mcp_servers.relay_bus.default_tools_approval_mode=\"approve\"",
+                ]);
             }
             cmd.arg("-");
             cmd.current_dir(dir);
@@ -739,7 +766,12 @@ pub fn parse_codex_event(slot_id: &str, display_cwd: &str, val: &Value) -> Vec<A
                     cwd: display_cwd.to_string(),
                 });
             } else if item_type == "mcp_tool_call" {
-                let name = item
+                let server = item
+                    .get("server")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("mcp")
+                    .to_string();
+                let tool = item
                     .get("tool")
                     .or_else(|| item.get("name"))
                     .and_then(|v| v.as_str())
@@ -748,8 +780,8 @@ pub fn parse_codex_event(slot_id: &str, display_cwd: &str, val: &Value) -> Vec<A
                 out.push(AgentStreamEvent::ToolStart {
                     slot_id: slot_id.to_string(),
                     tool_id: item_id,
-                    name: name.clone(),
-                    summary: name,
+                    name: server,
+                    summary: tool,
                     is_command: false,
                     cwd: display_cwd.to_string(),
                 });
@@ -799,6 +831,41 @@ pub fn parse_codex_event(slot_id: &str, display_cwd: &str, val: &Value) -> Vec<A
                         status: status.to_string(),
                         output,
                         exit_code,
+                        duration_ms: None,
+                    });
+                }
+                "mcp_tool_call" => {
+                    let raw_status = item.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                    let err_msg = item
+                        .pointer("/error/message")
+                        .or_else(|| item.get("error").and_then(|e| e.as_str().map(|_| e)))
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
+                    let is_result_err = item
+                        .pointer("/result/isError")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false);
+                    let result_text = item
+                        .pointer("/result/content/0/text")
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.trim_end().to_string())
+                        .filter(|s| !s.is_empty());
+
+                    let failed = raw_status == "failed"
+                        || raw_status == "cancelled"
+                        || err_msg.is_some()
+                        || is_result_err;
+
+                    out.push(AgentStreamEvent::ToolEnd {
+                        slot_id: slot_id.to_string(),
+                        tool_id: item_id,
+                        status: if failed {
+                            "error".to_string()
+                        } else {
+                            "done".to_string()
+                        },
+                        output: err_msg.or(result_text),
+                        exit_code: if failed { Some(1) } else { Some(0) },
                         duration_ms: None,
                     });
                 }
@@ -867,6 +934,22 @@ fn summarize_tool(name: &str, params: Option<&Value>) -> String {
     let Some(p) = params else {
         return name.to_string();
     };
+    if name == "call_mcp_tool" {
+        let server = p
+            .get("ServerName")
+            .or_else(|| p.get("server_name"))
+            .or_else(|| p.get("server"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("mcp");
+        let tool = p
+            .get("ToolName")
+            .or_else(|| p.get("tool_name"))
+            .or_else(|| p.get("tool"))
+            .and_then(|v| v.as_str());
+        if let Some(t) = tool {
+            return format!("{server} · {t}");
+        }
+    }
     for key in [
         "CommandLine",
         "command",
@@ -940,6 +1023,43 @@ mod tests {
             } => {
                 assert_eq!(summary, "pwd");
                 assert!(*is_command);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_codex_mcp_tool_call_start_and_completed() {
+        let start_json: Value = serde_json::from_str(
+            r#"{"type":"item.started","item":{"id":"mcp_1","type":"mcp_tool_call","server":"relay_bus","tool":"send_message","status":"in_progress"}}"#,
+        )
+        .unwrap();
+        let evs = parse_codex_event("slot-2", "relay/", &start_json);
+        assert_eq!(evs.len(), 1);
+        match &evs[0] {
+            AgentStreamEvent::ToolStart { name, summary, .. } => {
+                assert_eq!(name, "relay_bus");
+                assert_eq!(summary, "send_message");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+
+        let end_json: Value = serde_json::from_str(
+            r#"{"type":"item.completed","item":{"id":"mcp_1","type":"mcp_tool_call","server":"relay_bus","tool":"send_message","status":"completed","result":{"content":[{"type":"text","text":"Mensaje #3 entregado"}],"isError":false}}}"#,
+        )
+        .unwrap();
+        let evs_end = parse_codex_event("slot-2", "relay/", &end_json);
+        assert_eq!(evs_end.len(), 1);
+        match &evs_end[0] {
+            AgentStreamEvent::ToolEnd {
+                status,
+                output,
+                exit_code,
+                ..
+            } => {
+                assert_eq!(status, "done");
+                assert_eq!(output.as_deref(), Some("Mensaje #3 entregado"));
+                assert_eq!(*exit_code, Some(0));
             }
             other => panic!("unexpected: {other:?}"),
         }

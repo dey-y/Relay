@@ -9,11 +9,13 @@
     terminalFontSize: number;
     defaultDirector: 'agy' | 'codex';
     defaultPermission: PermissionMode;
+    maxHops: number;
     onOpacityChange: (value: number) => void;
     onCaelestiaSyncChange: (enabled: boolean) => void;
     onFontSizeChange: (size: number) => void;
     onDirectorChange: (director: 'agy' | 'codex') => void;
     onPermissionChange: (permission: PermissionMode) => void;
+    onMaxHopsChange: (hops: number) => void;
   }
 
   let {
@@ -23,11 +25,13 @@
     terminalFontSize,
     defaultDirector,
     defaultPermission,
+    maxHops,
     onOpacityChange,
     onCaelestiaSyncChange,
     onFontSizeChange,
     onDirectorChange,
     onPermissionChange,
+    onMaxHopsChange,
   }: Props = $props();
 
   let opacityPercent = $derived(Math.round(windowOpacity * 100));
@@ -157,6 +161,30 @@
               {opt.label}
             </button>
           {/each}
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-copy">
+          <strong>Límite anti-bucle (max_hops)</strong>
+          <span>Máximo de relevos automáticos <code>agy ↔ codex</code> antes de pausar y pedirte confirmación.</span>
+        </div>
+        <div class="stepper">
+          <button
+            type="button"
+            onclick={() => onMaxHopsChange(maxHops - 1)}
+            aria-label="Reducir límite anti-bucle"
+          >
+            −
+          </button>
+          <span class="mono-val">{maxHops}</span>
+          <button
+            type="button"
+            onclick={() => onMaxHopsChange(maxHops + 1)}
+            aria-label="Aumentar límite anti-bucle"
+          >
+            +
+          </button>
         </div>
       </div>
     </div>

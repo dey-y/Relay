@@ -7,10 +7,14 @@ import type {
   AgentDefaults,
   AgentKind,
   AgentStreamEvent,
+  BusMessage,
   CaelestiaScheme,
   CompletionResponse,
   LiveCommandPayload,
+  McpBusEvent,
   PermissionMode,
+  PlanProposal,
+  SessionSummary,
   SpawnedPty,
 } from './types';
 
@@ -117,6 +121,7 @@ export async function getAgentDefaults(): Promise<AgentDefaults> {
 }
 
 export async function runAgentTurn(params: {
+  tabId: string;
   slotId: string;
   kind: AgentKind;
   permission: PermissionMode;
@@ -124,10 +129,12 @@ export async function runAgentTurn(params: {
   sessionId: string | null;
   model: string | null;
   effort: string | null;
+  attachMcp: boolean;
   prompt: string;
 }): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke('run_agent_turn', {
+    tabId: params.tabId,
     slotId: params.slotId,
     kind: params.kind,
     permission: params.permission,
@@ -135,8 +142,68 @@ export async function runAgentTurn(params: {
     sessionId: params.sessionId,
     model: params.model,
     effort: params.effort,
+    attachMcp: params.attachMcp,
     prompt: params.prompt,
   });
+}
+
+export async function mcpResetTab(tabId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('mcp_reset_tab', { tabId });
+}
+
+export async function mcpSeedPlan(plan: PlanProposal): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('mcp_seed_plan', { plan });
+}
+
+export async function mcpPostMastermind(
+  tabId: string,
+  to: string,
+  msgType: string,
+  body: string,
+): Promise<BusMessage | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<BusMessage>('mcp_post_mastermind', { tabId, to, msgType, body });
+}
+
+export async function onMcpEvent(handler: (event: McpBusEvent) => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<McpBusEvent>('mcp:event', (e) => handler(e.payload));
+}
+
+export async function logSessionEvent(params: {
+  tabId: string;
+  workspace: string;
+  kind: string;
+  actor: string;
+  summary: string;
+  details?: string;
+}): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('log_session_event', {
+    tabId: params.tabId,
+    workspace: params.workspace,
+    kind: params.kind,
+    actor: params.actor,
+    summary: params.summary,
+    details: params.details ?? null,
+  });
+}
+
+export async function listHistorySessions(): Promise<SessionSummary[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<SessionSummary[]>('list_history_sessions');
+}
+
+export async function readHistorySession(logPath: string): Promise<string> {
+  if (!isTauriRuntime()) return '';
+  return invoke<string>('read_history_session', { logPath });
+}
+
+export async function exportSessionToVault(logPath: string, topic: string): Promise<string> {
+  if (!isTauriRuntime()) return '';
+  return invoke<string>('export_session_to_vault', { logPath, topic });
 }
 
 export async function cancelAgentTurn(slotId: string): Promise<void> {

@@ -23,6 +23,7 @@
     tab: WorkspaceTab;
     targetSlot: TerminalSlot | null;
     agentDefaults: AgentDefaults;
+    maxHops: number;
     visible: boolean;
     scheme: CaelestiaScheme;
     fontSize: number;
@@ -52,6 +53,10 @@
     onSetPermission: (mode: PermissionMode) => void;
     onClearFinishedCommands: () => void;
     onSendPrompt: (text: string) => Promise<void>;
+    onApprovePlan: () => Promise<void>;
+    onAdjustPlan: (feedback: string) => Promise<void>;
+    onCancelPlan: () => void;
+    onAnswerQuestion: (answer: string) => Promise<void>;
     onCancelSlotTurn: (slotId: string) => void;
     onRetryAutonomous: (slotId: string, prompt: string) => void;
     onSlotSpawned: (slotId: string, ptyId: string, cwd: string, displayCwd: string) => void;
@@ -63,6 +68,7 @@
     tab,
     targetSlot,
     agentDefaults,
+    maxHops,
     visible,
     scheme,
     fontSize,
@@ -87,6 +93,10 @@
     onSetPermission,
     onClearFinishedCommands,
     onSendPrompt,
+    onApprovePlan,
+    onAdjustPlan,
+    onCancelPlan,
+    onAnswerQuestion,
     onCancelSlotTurn,
     onRetryAutonomous,
     onSlotSpawned,
@@ -539,6 +549,7 @@
       {tab}
       {targetSlot}
       {agentDefaults}
+      {maxHops}
       {chatView}
       {chatSide}
       {chatWidth}
@@ -549,6 +560,10 @@
       {onSetPermission}
       {onClearFinishedCommands}
       {onSendPrompt}
+      {onApprovePlan}
+      {onAdjustPlan}
+      {onCancelPlan}
+      {onAnswerQuestion}
       onHeaderDragStart={handleChatDragStart}
     />
   {/if}

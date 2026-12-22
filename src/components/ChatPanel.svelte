@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { completeInput } from '../lib/ipc';
+  import { renderMarkdown } from '../lib/markdown';
   import {
     EFFORT_LEVELS,
     hasDualAgents,
@@ -20,6 +21,7 @@
     tab: WorkspaceTab;
     targetSlot: TerminalSlot | null;
     agentDefaults: AgentDefaults;
+    maxHops: number;
     chatView: ChatViewTab;
     chatSide: ChatSide;
     chatWidth: number;
@@ -30,6 +32,10 @@
     onSetPermission: (mode: PermissionMode) => void;
     onClearFinishedCommands: () => void;
     onSendPrompt: (text: string) => Promise<void>;
+    onApprovePlan: () => Promise<void>;
+    onAdjustPlan: (feedback: string) => Promise<void>;
+    onCancelPlan: () => void;
+    onAnswerQuestion: (answer: string) => Promise<void>;
     onHeaderDragStart: (e: DragEvent) => void;
   }
 
@@ -37,6 +43,7 @@
     tab,
     targetSlot,
     agentDefaults,
+    maxHops,
     chatView,
     chatSide,
     chatWidth,
@@ -47,12 +54,20 @@
     onSetPermission,
     onClearFinishedCommands,
     onSendPrompt,
+    onApprovePlan,
+    onAdjustPlan,
+    onCancelPlan,
+    onAnswerQuestion,
     onHeaderDragStart,
   }: Props = $props();
 
   let draft = $state('');
   let permMenuOpen = $state(false);
   let sending = $state(false);
+  let adjustingPlan = $state(false);
+  let adjustText = $state('');
+  let questionReply = $state('');
+  let expandedContract = $state<string | null>(null);
   let feedEl: HTMLDivElement | undefined = $state();
   let textareaEl: HTMLTextAreaElement | undefined = $state();
 
@@ -67,8 +82,45 @@
   );
 
   let hasAgentTerminals = $derived(tab.terminals.some((t) => t.kind !== 'fish'));
+  let isTeamMode = $derived(tab.collabMode === 'team' && hasDualAgents(tab));
+  let directorLiveTurn = $derived.by(() => {
+    if (!isTeamMode) return null;
+    const dirSlot = tab.terminals.find((s) => s.kind === tab.director);
+    if (!dirSlot || !dirSlot.isBusy) return null;
+    const last = dirSlot.turns[dirSlot.turns.length - 1];
+    return last && last.status === 'running' ? last : null;
+  });
+
+  // Auto-scroll Chat feed when new messages, Plan Card, or live Director streaming text arrive
+  $effect(() => {
+    const _deps = [
+      chatView,
+      tab.messages.length,
+      tab.pendingPlan?.goal,
+      tab.pendingQuestion?.id,
+      directorLiveTurn?.responseText.length ?? 0,
+    ];
+    void _deps;
+    if (chatView === 'chat' && feedEl) {
+      queueMicrotask(() => {
+        if (feedEl) {
+          feedEl.scrollTop = feedEl.scrollHeight;
+        }
+      });
+    }
+  });
+  let canSubmitDraft = $derived(
+    Boolean(
+      draft.trim() &&
+        !sending &&
+        (targetSlot || tab.pendingQuestion || draft.trimStart().toLowerCase().startsWith('/dual')),
+    ),
+  );
 
   let targetBadge = $derived.by(() => {
+    if (isTeamMode) {
+      return { label: `Equipo ★`, kind: 'team' };
+    }
     if (!targetSlot) return { label: 'sin panel', kind: 'empty' };
     const name = slotDisplayName(tab, targetSlot);
     const isDir = hasDualAgents(tab) && targetSlot.kind === tab.director;
@@ -77,6 +129,55 @@
       kind: targetSlot.kind,
     };
   });
+
+  function teamPhaseLabel(phase: WorkspaceTab['teamPhase']): string {
+    switch (phase) {
+      case 'planning':
+        return `Planificando (${tab.director} ★ en solo lectura)…`;
+      case 'awaiting_approval':
+        return 'Plan listo · esperando tu aprobación';
+      case 'executing':
+        return `Ejecutando en paralelo · relevos ${tab.hopCount}/${maxHops}`;
+      case 'paused':
+        return 'Colaboración pausada';
+      case 'waiting_mastermind':
+        return 'Esperando tu respuesta';
+      case 'completed':
+        return 'Objetivo completado';
+      default:
+        return 'Modo Equipo listo';
+    }
+  }
+
+  function taskStatusLabel(status: string): string {
+    switch (status) {
+      case 'in_progress':
+        return 'en curso';
+      case 'needs_review':
+        return 'revisión';
+      case 'blocked':
+        return 'bloqueada';
+      case 'done':
+        return 'hecha';
+      default:
+        return 'pendiente';
+    }
+  }
+
+  async function submitPlanAdjustment() {
+    const text = adjustText.trim();
+    if (!text) return;
+    adjustingPlan = false;
+    adjustText = '';
+    await onAdjustPlan(text);
+  }
+
+  async function submitQuestionReply() {
+    const text = questionReply.trim();
+    if (!text) return;
+    questionReply = '';
+    await onAnswerQuestion(text);
+  }
 
   function clearSuggestions() {
     suggestions = [];
@@ -159,6 +260,7 @@
     // Completing the slash command itself
     const prefix = trimmedStart.toLowerCase();
     const baseCommands: CompletionItem[] = [
+      { value: '/dual', description: 'Equipo · Lanzar tarea colaborativa con Plan obligatorio' },
       { value: '/model', description: 'Cambiar modelo activo (p. ej. /model gemini)' },
       { value: '/effort', description: 'Cambiar esfuerzo: low | medium | high | xhigh' },
       { value: '/mode', description: 'Cambiar permisos: plan | ask | auto-edit | autonomous' },
@@ -186,7 +288,9 @@
         ? [...baseCommands, ...agyCommands]
         : targetKind === 'codex'
           ? [...baseCommands, ...codexCommands]
-          : baseCommands.filter((c) => c.value === '/new' || c.value === '/usage');
+          : baseCommands.filter(
+              (c) => c.value === '/dual' || c.value === '/new' || c.value === '/usage',
+            );
 
     return {
       start: leadingSpaces,
@@ -456,12 +560,23 @@
 
   <div class="chat-body" bind:this={feedEl}>
     {#if chatView === 'chat'}
+      {#if isTeamMode && tab.teamPhase !== 'idle'}
+        <div class={['team-status-bar', tab.teamPhase]}>
+          <span class="team-dot"></span>
+          <span>{teamPhaseLabel(tab.teamPhase)}</span>
+        </div>
+      {/if}
+
       <div class="message-list">
         {#each tab.messages as msg (msg.id)}
           <article class={['msg', msg.role]}>
             <div class="msg-meta">
               <span class="msg-role">
-                {msg.role === 'user' ? 'Mente Maestra' : 'Relay'}
+                {msg.role === 'user'
+                  ? 'Mente Maestra'
+                  : msg.role === 'director'
+                    ? 'Director'
+                    : 'Relay'}
               </span>
               <span class="msg-target">→ {msg.target}</span>
               {#if msg.permission}
@@ -469,19 +584,283 @@
               {/if}
               <span class="msg-ts">{msg.ts}</span>
             </div>
-            <p class="msg-text">{msg.text}</p>
+            {#if msg.role === 'director'}
+              <div class="msg-md">{@html renderMarkdown(msg.text)}</div>
+            {:else}
+              <p class="msg-text">{msg.text}</p>
+            {/if}
           </article>
         {/each}
+
+        {#if directorLiveTurn}
+          <article class="msg director streaming">
+            <div class="msg-meta">
+              <span class="msg-role">Director</span>
+              <span class="msg-target">→ {tab.director} ★</span>
+              <span class="msg-ts">escribiendo…</span>
+            </div>
+            {#if directorLiveTurn.responseText.trim()}
+              <div class="msg-md">{@html renderMarkdown(directorLiveTurn.responseText)}</div>
+            {:else}
+              <p class="msg-thinking">
+                {tab.teamPhase === 'planning'
+                  ? 'Analizando el proyecto y preparando respuesta…'
+                  : 'Coordinando con el equipo…'}
+              </p>
+            {/if}
+          </article>
+        {/if}
+
+        {#if tab.pendingPlan}
+          <section class="orch-block plan-block" aria-label="Plan inicial obligatorio">
+            <div class="orch-head">
+              <span class="orch-eyebrow">Plan inicial · Director {tab.pendingPlan.director} ★</span>
+              <span class="orch-badge">Aprobación requerida</span>
+            </div>
+
+            <div class="plan-goal">{tab.pendingPlan.goal}</div>
+            {#if tab.pendingPlan.summary}
+              <p class="plan-summary">{tab.pendingPlan.summary}</p>
+            {/if}
+
+            <div class="plan-tasks">
+              {#each tab.pendingPlan.tasks as task (task.id)}
+                <div class="plan-task-row">
+                  <span class={['owner-dot', task.owner]}></span>
+                  <div class="plan-task-copy">
+                    <div class="plan-task-head">
+                      <code>{task.id}</code>
+                      <span class={['owner-tag', task.owner]}>{task.owner}</span>
+                      <strong>{task.title}</strong>
+                    </div>
+                    {#if task.details}
+                      <p class="plan-task-details">{task.details}</p>
+                    {/if}
+                  </div>
+                </div>
+              {/each}
+            </div>
+
+            {#if tab.pendingPlan.contracts.length > 0}
+              <div class="plan-contracts">
+                <span class="plan-sub-label">Contratos previstos</span>
+                <ul>
+                  {#each tab.pendingPlan.contracts as item (item)}
+                    <li>{item}</li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+
+            {#if adjustingPlan}
+              <div class="inline-reply-box">
+                <textarea
+                  class="inline-textarea"
+                  rows="2"
+                  bind:value={adjustText}
+                  placeholder="Indica qué cambiar en el plan antes de empezar…"
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void submitPlanAdjustment();
+                    }
+                  }}
+                ></textarea>
+                <div class="inline-actions">
+                  <button
+                    type="button"
+                    class="orch-btn primary"
+                    disabled={!adjustText.trim()}
+                    onclick={() => void submitPlanAdjustment()}
+                  >
+                    Enviar ajuste
+                  </button>
+                  <button
+                    type="button"
+                    class="orch-btn ghost"
+                    onclick={() => {
+                      adjustingPlan = false;
+                      adjustText = '';
+                    }}
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            {:else}
+              <div class="orch-actions">
+                <button
+                  type="button"
+                  class="orch-btn primary"
+                  onclick={() => void onApprovePlan()}
+                >
+                  ✓ Aprobar y ejecutar
+                </button>
+                <button
+                  type="button"
+                  class="orch-btn"
+                  onclick={() => (adjustingPlan = true)}
+                >
+                  ✎ Ajustar
+                </button>
+                <button
+                  type="button"
+                  class="orch-btn danger"
+                  onclick={onCancelPlan}
+                >
+                  ✕ Cancelar
+                </button>
+              </div>
+            {/if}
+          </section>
+        {/if}
+
+        {#if tab.pendingQuestion}
+          <section class="orch-block question-block" aria-label="Pregunta escalada del equipo">
+            <div class="orch-head">
+              <span class="orch-eyebrow">Consulta de {tab.pendingQuestion.from}</span>
+              <span class="msg-ts">{tab.pendingQuestion.ts}</span>
+            </div>
+            <p class="question-text">{tab.pendingQuestion.question}</p>
+            {#if tab.pendingQuestion.context}
+              <p class="question-ctx">{tab.pendingQuestion.context}</p>
+            {/if}
+            <div class="inline-reply-box">
+              <input
+                type="text"
+                class="inline-input"
+                bind:value={questionReply}
+                placeholder={`Responder a ${tab.pendingQuestion.from}…`}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void submitQuestionReply();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                class="orch-btn primary"
+                disabled={!questionReply.trim()}
+                onclick={() => void submitQuestionReply()}
+              >
+                Responder
+              </button>
+            </div>
+          </section>
+        {/if}
       </div>
     {:else if chatView === 'agents'}
-      <div class="quiet-empty">
-        <div class="quiet-title">Diálogo interno agy ↔ codex</div>
-        <p class="quiet-copy">
-          Aquí aparecerán en vivo los mensajes tipados del Broker MCP
-          (<code>CONTRACT</code>, <code>TASK_ASSIGN</code>, <code>REVIEW_REQUEST</code>, <code>DONE</code>)
-          cuando activemos el Modo Dual orquestado en <strong>Fase 2</strong>.
-        </p>
-      </div>
+      {#if tab.tasks.length === 0 && tab.contracts.length === 0 && tab.locks.length === 0 && tab.busMessages.length === 0}
+        <div class="quiet-empty">
+          <div class="quiet-title">Bus MCP en vivo (agy ↔ codex)</div>
+          <p class="quiet-copy">
+            Activa <strong>Equipo</strong> en la barra superior (cuando tengas <code>agy</code> y
+            <code>codex</code> en la pestaña) o escribe <code>/dual &lt;objetivo&gt;</code> en Chat
+            para ver aquí las subtareas, contratos compartidos, candados de archivo y mensajes tipados.
+          </p>
+        </div>
+      {:else}
+        <div class="agents-bus">
+          {#if tab.tasks.length > 0}
+            <section class="bus-section">
+              <div class="bus-section-head">
+                <span>Subtareas</span>
+                <span class="bus-count">
+                  {tab.tasks.filter((t) => t.status === 'done').length}/{tab.tasks.length}
+                </span>
+              </div>
+              <div class="bus-list">
+                {#each tab.tasks as task (task.id)}
+                  <div class="bus-task-item">
+                    <div class="bus-task-top">
+                      <code class="bus-task-id">{task.id}</code>
+                      <span class={['owner-tag', task.owner]}>{task.owner}</span>
+                      <span class={['status-tag', task.status]}>{taskStatusLabel(task.status)}</span>
+                    </div>
+                    <div class="bus-task-title">{task.title}</div>
+                    {#if task.summary}
+                      <div class="bus-task-summary">{task.summary}</div>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          {#if tab.contracts.length > 0}
+            <section class="bus-section">
+              <div class="bus-section-head">
+                <span>Contratos</span>
+                <span class="bus-count">{tab.contracts.length}</span>
+              </div>
+              <div class="bus-list">
+                {#each tab.contracts as contract (contract.name)}
+                  <div class="contract-item">
+                    <button
+                      type="button"
+                      class="contract-toggle"
+                      onclick={() =>
+                        (expandedContract =
+                          expandedContract === contract.name ? null : contract.name)}
+                    >
+                      <span class={['owner-dot', contract.author]}></span>
+                      <strong>{contract.name}</strong>
+                      <span class="msg-ts">{contract.author} · {contract.ts}</span>
+                    </button>
+                    {#if expandedContract === contract.name}
+                      <pre class="contract-spec">{contract.spec}</pre>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          {#if tab.locks.length > 0}
+            <section class="bus-section">
+              <div class="bus-section-head">
+                <span>Candados de archivo</span>
+                <span class="bus-count">{tab.locks.length}</span>
+              </div>
+              <div class="lock-chips">
+                {#each tab.locks as lock (lock.path)}
+                  <span class="lock-chip" title={`Bloqueado por ${lock.owner}`}>
+                    <span class={['owner-dot', lock.owner]}></span>
+                    <code>{lock.path}</code>
+                  </span>
+                {/each}
+              </div>
+            </section>
+          {/if}
+
+          {#if tab.busMessages.length > 0}
+            <section class="bus-section">
+              <div class="bus-section-head">
+                <span>Mensajes MCP</span>
+                <span class="bus-count">{tab.busMessages.length}</span>
+              </div>
+              <div class="bus-msg-list">
+                {#each tab.busMessages as bmsg (bmsg.id)}
+                  <article class="bus-msg">
+                    <div class="bus-msg-meta">
+                      <span class={['bus-actor', bmsg.from]}>{bmsg.from}</span>
+                      <span class="bus-arrow">→</span>
+                      <span class={['bus-actor', bmsg.to]}>{bmsg.to}</span>
+                      <span class={['bus-type', bmsg.msg_type.toLowerCase()]}>{bmsg.msg_type}</span>
+                      {#if bmsg.task_id}
+                        <code class="bus-task-ref">{bmsg.task_id}</code>
+                      {/if}
+                      <span class="msg-ts">{bmsg.ts}</span>
+                    </div>
+                    <p class="bus-msg-body">{bmsg.body}</p>
+                  </article>
+                {/each}
+              </div>
+            </section>
+          {/if}
+        </div>
+      {/if}
     {:else}
       <div class="activity-list">
         {#each tab.activity as entry (entry.id)}
@@ -517,6 +896,11 @@
       onclick={() => onChangeView('agents')}
     >
       Agentes
+      {#if tab.unreadAgentMessages > 0}
+        <span class="count-pill unread">{tab.unreadAgentMessages}</span>
+      {:else if tab.busMessages.length > 0}
+        <span class="count-pill">{tab.busMessages.length}</span>
+      {/if}
     </button>
     <button
       type="button"
@@ -557,11 +941,15 @@
       class="composer-input"
       rows="3"
       bind:value={draft}
-      placeholder={targetSlot
-        ? targetSlot.kind === 'fish'
-          ? `Comando para ${targetBadge.label} (Tab completa fish)…`
-          : `Escribe para ${targetBadge.label} (/ comandos · Tab rutas · @panel)…`
-        : 'Despliega un panel con Ctrl+N o el lanzador…'}
+      placeholder={tab.pendingQuestion
+        ? `Responde a ${tab.pendingQuestion.from}…`
+        : isTeamMode
+          ? `Objetivo para el equipo (Director: ${tab.director} ★) o /dual…`
+          : targetSlot
+            ? targetSlot.kind === 'fish'
+              ? `Comando para ${targetBadge.label} (Tab completa fish)…`
+              : `Escribe para ${targetBadge.label} (/ comandos · Tab rutas · @panel)…`
+            : 'Despliega un panel con Ctrl+N o escribe /dual <objetivo>…'}
       oninput={updateAutoSlashMenu}
       onkeydown={handleKeydown}
     ></textarea>
@@ -613,7 +1001,7 @@
       <button
         type="button"
         class="send-btn"
-        disabled={!draft.trim() || sending || !targetSlot}
+        disabled={!canSubmitDraft}
         title="Enviar (Enter)"
         aria-label="Enviar prompt"
         onclick={submitDraft}
@@ -640,6 +1028,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 6px;
     padding: 0 8px;
     border-bottom: 1px solid var(--border);
   }
@@ -648,6 +1037,8 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
+    overflow: hidden;
     cursor: grab;
   }
 
@@ -659,18 +1050,23 @@
     color: var(--muted);
     font-size: 13px;
     opacity: 0.75;
+    flex-shrink: 0;
   }
 
   .chat-title {
     font-size: 12px;
     font-weight: 600;
     color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .chat-header-right {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    flex-shrink: 0;
   }
 
   .target-badge {
@@ -680,6 +1076,8 @@
     border-radius: 999px;
     background: var(--surface-hover);
     color: var(--text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
     transition: filter var(--transition-fast);
   }
 
@@ -700,6 +1098,12 @@
   .target-badge.fish {
     background: var(--success-soft);
     color: var(--success);
+  }
+
+  .target-badge.team {
+    background: var(--primary);
+    color: var(--on-primary);
+    font-weight: 600;
   }
 
   .side-flip-btn {
@@ -743,6 +1147,593 @@
 
   .msg.user {
     border-left-color: var(--primary);
+  }
+
+  .msg.director {
+    border-left-color: var(--tertiary);
+  }
+
+  .msg.director.streaming {
+    border-left-color: var(--primary);
+  }
+
+  .msg-thinking {
+    margin: 0;
+    font-size: 12px;
+    font-style: italic;
+    color: var(--muted);
+  }
+
+  .team-status-bar {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 8px;
+    margin-bottom: 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .team-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    background: var(--primary);
+  }
+
+  .team-status-bar.awaiting_approval .team-dot,
+  .team-status-bar.waiting_mastermind .team-dot {
+    background: var(--tertiary);
+  }
+
+  .team-status-bar.paused .team-dot {
+    background: var(--muted);
+  }
+
+  .team-status-bar.completed .team-dot {
+    background: var(--success);
+  }
+
+  .msg-md {
+    font-size: 12.5px;
+    line-height: 1.48;
+    color: var(--text);
+    word-break: break-word;
+  }
+
+  .msg-md :global(.md-p) {
+    margin: 0 0 6px;
+  }
+
+  .msg-md :global(.md-p:last-child) {
+    margin-bottom: 0;
+  }
+
+  .msg-md :global(.md-list) {
+    margin: 4px 0 6px;
+    padding-left: 16px;
+  }
+
+  .msg-md :global(.md-inline-code) {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--surface-hover);
+  }
+
+  .msg-md :global(.md-pre) {
+    margin: 6px 0;
+    padding: 7px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    overflow-x: auto;
+  }
+
+  /* Interactive Plan & Escalation blocks */
+  .orch-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 10px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+  }
+
+  .plan-block {
+    border-left: 3px solid var(--primary);
+  }
+
+  .question-block {
+    border-left: 3px solid var(--tertiary);
+  }
+
+  .orch-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .orch-eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--primary);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .question-block .orch-eyebrow {
+    color: var(--tertiary);
+  }
+
+  .orch-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  .plan-goal {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  .plan-summary {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+    line-height: 1.45;
+  }
+
+  .plan-tasks {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+
+  .plan-task-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+  }
+
+  .owner-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    margin-top: 5px;
+    flex-shrink: 0;
+    background: var(--muted);
+  }
+
+  .owner-dot.agy {
+    background: var(--primary);
+  }
+
+  .owner-dot.codex {
+    background: var(--tertiary);
+  }
+
+  .plan-task-copy {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .plan-task-head {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text);
+  }
+
+  .plan-task-head code {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+
+  .owner-tag {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--surface-hover);
+    color: var(--text-secondary);
+  }
+
+  .owner-tag.agy {
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  .owner-tag.codex {
+    background: var(--tertiary-soft);
+    color: var(--tertiary);
+  }
+
+  .plan-task-details {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    line-height: 1.4;
+  }
+
+  .plan-contracts {
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+
+  .plan-sub-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+  }
+
+  .plan-contracts ul {
+    margin: 4px 0 0;
+    padding-left: 16px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+  }
+
+  .orch-actions,
+  .inline-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 4px;
+  }
+
+  .orch-btn {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--text);
+    transition: background var(--transition-fast), border-color var(--transition-fast), filter var(--transition-fast);
+  }
+
+  .orch-btn:hover:not(:disabled) {
+    background: var(--surface-hover);
+  }
+
+  .orch-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .orch-btn.primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: var(--on-primary);
+    font-weight: 600;
+  }
+
+  .orch-btn.primary:hover:not(:disabled) {
+    background: var(--primary);
+    filter: brightness(1.07);
+  }
+
+  .orch-btn.danger {
+    color: var(--error);
+    border-color: var(--border);
+  }
+
+  .orch-btn.danger:hover {
+    background: var(--error-soft);
+    border-color: var(--error);
+  }
+
+  .orch-btn.ghost {
+    border-color: transparent;
+    background: transparent;
+    color: var(--text-secondary);
+  }
+
+  .inline-reply-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .inline-textarea,
+  .inline-input {
+    width: 100%;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    padding: 6px 8px;
+    font-size: 12px;
+    color: var(--text);
+    user-select: text;
+  }
+
+  .inline-textarea:focus,
+  .inline-input:focus {
+    outline: none;
+    border-color: var(--primary);
+  }
+
+  .question-text {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--text);
+    line-height: 1.45;
+  }
+
+  .question-ctx {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    white-space: pre-wrap;
+  }
+
+  /* Agentes MCP live bus */
+  .agents-bus {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .bus-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .bus-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .bus-count {
+    font-family: var(--font-mono);
+    color: var(--text-secondary);
+  }
+
+  .bus-list,
+  .bus-msg-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .bus-task-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .bus-task-top {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .bus-task-id {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+
+  .status-tag {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--surface-hover);
+    color: var(--text-secondary);
+  }
+
+  .status-tag.in_progress {
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  .status-tag.needs_review {
+    background: var(--tertiary-soft);
+    color: var(--tertiary);
+  }
+
+  .status-tag.done {
+    background: var(--success-soft);
+    color: var(--success);
+  }
+
+  .status-tag.blocked {
+    background: var(--error-soft);
+    color: var(--error);
+  }
+
+  .bus-task-title {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text);
+  }
+
+  .bus-task-summary {
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+
+  .contract-item {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    overflow: hidden;
+  }
+
+  .contract-toggle {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    font-size: 12px;
+    color: var(--text);
+    text-align: left;
+  }
+
+  .contract-toggle .owner-dot {
+    margin-top: 0;
+  }
+
+  .contract-toggle:hover {
+    background: var(--surface-hover);
+  }
+
+  .contract-spec {
+    margin: 0;
+    padding: 7px 8px;
+    border-top: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-secondary);
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 180px;
+    overflow-y: auto;
+  }
+
+  .lock-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .lock-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+  }
+
+  .lock-chip .owner-dot {
+    margin-top: 0;
+  }
+
+  .bus-msg {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding-left: 8px;
+    border-left: 2px solid var(--border-strong);
+  }
+
+  .bus-msg-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    font-size: 10.5px;
+  }
+
+  .bus-actor {
+    font-family: var(--font-mono);
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .bus-actor.agy {
+    color: var(--primary);
+  }
+
+  .bus-actor.codex {
+    color: var(--tertiary);
+  }
+
+  .bus-actor.mastermind {
+    color: var(--success);
+  }
+
+  .bus-arrow {
+    color: var(--muted);
+  }
+
+  .bus-type {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--surface-hover);
+    color: var(--text-secondary);
+  }
+
+  .bus-type.done {
+    background: var(--success-soft);
+    color: var(--success);
+  }
+
+  .bus-type.blocked {
+    background: var(--error-soft);
+    color: var(--error);
+  }
+
+  .bus-type.contract,
+  .bus-type.review_request {
+    background: var(--tertiary-soft);
+    color: var(--tertiary);
+  }
+
+  .bus-type.task_assign {
+    background: var(--primary-soft);
+    color: var(--primary);
+  }
+
+  .bus-task-ref {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  .bus-msg-body {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text);
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.42;
   }
 
   .msg-meta {
@@ -914,6 +1905,12 @@
     border-radius: 999px;
     background: var(--surface-hover);
     color: var(--text-secondary);
+  }
+
+  .count-pill.unread {
+    background: var(--primary);
+    color: var(--on-primary);
+    font-weight: 600;
   }
 
   /* Composer + Tab completion popup */

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
+  import HistoryView from './components/HistoryView.svelte';
   import IconRail from './components/IconRail.svelte';
   import PlaceholderView from './components/PlaceholderView.svelte';
   import QuickPanelModal from './components/QuickPanelModal.svelte';
@@ -12,6 +13,7 @@
     getInitialCwd,
     onAgentEvent,
     onCaelestiaSchemeChanged,
+    onMcpEvent,
     onPtyCommands,
     onPtyCwd,
     onPtyExit,
@@ -37,15 +39,16 @@
       appState.createTab('empty', initialCwd);
     }
 
-    const [unScheme, unExit, unCwd, unCmds, unAgent] = await Promise.all([
+    const [unScheme, unExit, unCwd, unCmds, unAgent, unMcp] = await Promise.all([
       onCaelestiaSchemeChanged((next) => appState.setScheme(next)),
       onPtyExit(({ pty_id }) => appState.markPtyExited(pty_id)),
       onPtyCwd(({ pty_id, cwd, display_cwd }) => appState.updatePtyCwd(pty_id, cwd, display_cwd)),
       onPtyCommands(({ pty_id, commands }) => appState.updatePtyCommands(pty_id, commands)),
       onAgentEvent((ev) => appState.handleAgentEvent(ev)),
+      onMcpEvent((ev) => appState.handleMcpEvent(ev)),
     ]);
 
-    unlisteners = [unScheme, unExit, unCwd, unCmds, unAgent];
+    unlisteners = [unScheme, unExit, unCwd, unCmds, unAgent, unMcp];
   });
 
   onDestroy(() => {
@@ -157,6 +160,7 @@
           appState.activeSection = 'work';
         }
       }}
+      onSetCollabMode={(tabId, mode) => appState.setTabCollabMode(tabId, mode)}
       onSetDirector={(tabId, dir) => appState.setTabDirector(tabId, dir)}
       onTogglePause={(tabId) => appState.togglePauseDual(tabId)}
       onToggleChat={() => appState.toggleChatCollapsed()}
@@ -170,6 +174,7 @@
           {tab}
           targetSlot={appState.getDefaultTargetSlot(tab)}
           agentDefaults={appState.agentDefaults}
+          maxHops={appState.maxHops}
           visible={appState.activeSection === 'work' && appState.activeTabId === tab.id}
           scheme={appState.scheme}
           fontSize={appState.terminalFontSize}
@@ -177,7 +182,7 @@
           chatSide={appState.chatSide}
           chatWidth={appState.chatWidth}
           chatCollapsed={appState.chatCollapsed}
-          onChangeChatView={(view) => (appState.activeChatView = view)}
+          onChangeChatView={(view) => appState.setChatView(view)}
           onSetChatSide={(side) => appState.setChatSide(side)}
           onToggleChatSide={() => appState.toggleChatSide()}
           onToggleChatCollapsed={() => appState.toggleChatCollapsed()}
@@ -196,6 +201,10 @@
           onSetPermission={(mode) => appState.setTabPermission(tab.id, mode)}
           onClearFinishedCommands={() => appState.clearFinishedCommands(tab.id)}
           onSendPrompt={(text) => appState.sendChatPrompt(tab.id, text)}
+          onApprovePlan={() => appState.approvePlan(tab.id)}
+          onAdjustPlan={(feedback) => appState.adjustPlan(tab.id, feedback)}
+          onCancelPlan={() => appState.cancelPlan(tab.id)}
+          onAnswerQuestion={(answer) => appState.answerMastermindQuestion(tab.id, answer)}
           onCancelSlotTurn={(slotId) => void appState.cancelSlotTurn(tab.id, slotId)}
           onRetryAutonomous={(slotId, prompt) =>
             void appState.retryTurnAutonomous(tab.id, slotId, prompt)}
@@ -214,6 +223,7 @@
           terminalFontSize={appState.terminalFontSize}
           defaultDirector={appState.defaultDirector}
           defaultPermission={appState.defaultPermission}
+          maxHops={appState.maxHops}
           onOpacityChange={(val) => appState.setWindowOpacity(val)}
           onCaelestiaSyncChange={async (enabled) => {
             appState.setCaelestiaSync(enabled);
@@ -225,7 +235,10 @@
           onFontSizeChange={(size) => appState.setTerminalFontSize(size)}
           onDirectorChange={(dir) => appState.setDefaultDirector(dir)}
           onPermissionChange={(perm) => appState.setDefaultPermission(perm)}
+          onMaxHopsChange={(hops) => appState.setMaxHops(hops)}
         />
+      {:else if appState.activeSection === 'history'}
+        <HistoryView onBackToWork={() => (appState.activeSection = 'work')} />
       {:else if appState.activeSection !== 'work'}
         <PlaceholderView
           section={appState.activeSection}

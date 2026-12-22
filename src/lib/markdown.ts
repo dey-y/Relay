@@ -16,10 +16,15 @@ function renderInline(line: string): string {
     return `\u0000CODE${idx}\u0000`;
   });
 
-  // Links [label](url)
+  // Web links [label](https://...)
   out = out.replace(
     /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
     '<a class="md-link" href="$2" target="_blank" rel="noreferrer">$1</a>',
+  );
+  // Local file links [label](file:///...)
+  out = out.replace(
+    /\[([^\]]+)\]\((file:\/\/\/[^\s)]+)\)/g,
+    '<code class="md-inline-code" title="$2">$1</code>',
   );
   // Bold **text**
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');

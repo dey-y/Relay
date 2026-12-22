@@ -1,5 +1,14 @@
 import { applyCaelestiaTheme, FALLBACK_SCHEME } from './caelestia';
-import { cancelAgentTurn, killPty, runAgentTurn, sendPrompt } from './ipc';
+import {
+  cancelAgentTurn,
+  killPty,
+  logSessionEvent,
+  mcpPostMastermind,
+  mcpResetTab,
+  mcpSeedPlan,
+  runAgentTurn,
+  sendPrompt,
+} from './ipc';
 import { insertAuto, moveLeafToTarget, removeLeaf, type LayoutNode, type PanelDropZone } from './layout';
 import {
   folderBasename,
@@ -11,7 +20,9 @@ import {
   type CaelestiaScheme,
   type ChatSide,
   type ChatViewTab,
+  type CollaborationMode,
   type LiveCommandPayload,
+  type McpBusEvent,
   type PermissionMode,
   type RailSection,
   type ReasoningEffort,
@@ -28,6 +39,7 @@ interface StoredPrefs {
   terminalFontSize: number;
   defaultDirector: 'agy' | 'codex';
   defaultPermission: PermissionMode;
+  maxHops: number;
   chatSide: ChatSide;
   chatWidth: number;
   chatCollapsed: boolean;
@@ -40,8 +52,9 @@ function loadPrefs(): StoredPrefs {
     terminalFontSize: 12,
     defaultDirector: 'agy',
     defaultPermission: 'ask',
+    maxHops: 8,
     chatSide: 'right',
-    chatWidth: 290,
+    chatWidth: 310,
     chatCollapsed: false,
   };
   try {
@@ -126,9 +139,10 @@ export class RelayState {
   terminalFontSize = $state<number>(12);
   defaultDirector = $state<'agy' | 'codex'>('agy');
   defaultPermission = $state<PermissionMode>('ask');
+  maxHops = $state<number>(8);
 
   chatSide = $state<ChatSide>('right');
-  chatWidth = $state<number>(290);
+  chatWidth = $state<number>(310);
   chatCollapsed = $state<boolean>(false);
 
   initialCwd = $state<string>('');
@@ -142,6 +156,7 @@ export class RelayState {
     this.terminalFontSize = prefs.terminalFontSize;
     this.defaultDirector = prefs.defaultDirector;
     this.defaultPermission = prefs.defaultPermission;
+    this.maxHops = prefs.maxHops;
     this.chatSide = prefs.chatSide;
     this.chatWidth = prefs.chatWidth;
     this.chatCollapsed = prefs.chatCollapsed;
@@ -159,6 +174,7 @@ export class RelayState {
         terminalFontSize: this.terminalFontSize,
         defaultDirector: this.defaultDirector,
         defaultPermission: this.defaultPermission,
+        maxHops: this.maxHops,
         chatSide: this.chatSide,
         chatWidth: this.chatWidth,
         chatCollapsed: this.chatCollapsed,
@@ -201,6 +217,11 @@ export class RelayState {
     this.savePrefs();
   }
 
+  setMaxHops(hops: number): void {
+    this.maxHops = Math.min(24, Math.max(2, Math.round(hops)));
+    this.savePrefs();
+  }
+
   setChatSide(side: ChatSide): void {
     this.chatSide = side;
     this.savePrefs();
@@ -218,6 +239,13 @@ export class RelayState {
   toggleChatCollapsed(): void {
     this.chatCollapsed = !this.chatCollapsed;
     this.savePrefs();
+  }
+
+  setChatView(view: ChatViewTab): void {
+    this.activeChatView = view;
+    if (view === 'agents' && this.activeTab) {
+      this.activeTab.unreadAgentMessages = 0;
+    }
   }
 
   createTab(preset: TabPreset = 'empty', cwd?: string): WorkspaceTab {
@@ -249,12 +277,25 @@ export class RelayState {
       cwd: resolvedCwd,
       director,
       permission,
+      collabMode: 'manual',
+      teamPhase: 'idle',
       dualRunState: 'idle',
       maximizedSlotId: null,
       activeSlotId: terminals[0]?.slotId ?? null,
       layoutTree,
       terminals,
       liveCommands: [],
+      pendingPlan: null,
+      approvedPlan: null,
+      tasks: [],
+      busMessages: [],
+      contracts: [],
+      locks: [],
+      pendingQuestion: null,
+      unreadAgentMessages: 0,
+      hopCount: 0,
+      consecutiveErrors: 0,
+      pendingWakeups: [],
       messages: [
         {
           id: makeId('msg'),
@@ -264,8 +305,8 @@ export class RelayState {
           cwd: `${folderBasename(resolvedCwd)}/`,
           text:
             terminals.length === 0
-              ? `Espacio listo en ${folderBasename(resolvedCwd)}/. Elige qué desplegar (o pulsa Ctrl+N); arrastra cabeceras para reubicar paneles arriba, abajo o a los lados.`
-              : `Espacio iniciado en ${folderBasename(resolvedCwd)}/. Escribe / para ver comandos disponibles, Ctrl+N para acoplar paneles y arrastra cabeceras para reorganizar.`,
+              ? `Espacio listo en ${folderBasename(resolvedCwd)}/. Elige qué desplegar (o pulsa Ctrl+N); al acoplar agy + codex puedes activar Modo Equipo o escribir /dual.`
+              : `Espacio iniciado en ${folderBasename(resolvedCwd)}/ (Modo Manual). Usa / para comandos, Ctrl+N para acoplar paneles o activa Equipo para orquestar.`,
         },
       ],
       activity: [
@@ -290,6 +331,30 @@ export class RelayState {
     const tab = this.tabs.find((t) => t.id === tabId);
     if (!tab || !cwd.trim()) return;
     tab.cwd = cwd.trim();
+  }
+
+  setTabCollabMode(tabId: string, mode: CollaborationMode): void {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab || !hasDualAgents(tab) || tab.collabMode === mode) return;
+    tab.collabMode = mode;
+    tab.activity.push({
+      id: makeId('act'),
+      ts: nowTime(),
+      agent: 'relay',
+      cwd: `${folderBasename(tab.cwd)}/`,
+      summary: mode === 'team' ? 'Modo Equipo (orquestador MCP) activado' : 'Modo Manual activado',
+      kind: 'control',
+    });
+    tab.messages.push({
+      id: makeId('msg'),
+      ts: nowTime(),
+      role: 'system',
+      target: mode === 'team' ? `Equipo (${tab.director} ★)` : 'Manual',
+      text:
+        mode === 'team'
+          ? `Modo Equipo activado (Director: ${tab.director} ★). Tu siguiente mensaje pedirá primero un Plan inicial obligatorio antes de editar archivos.`
+          : 'Modo Manual activado: tus mensajes van únicamente al panel enfocado.',
+    });
   }
 
   addTerminalToTab(tabId: string, kind: AgentKind): void {
@@ -333,7 +398,7 @@ export class RelayState {
       ts: nowTime(),
       agent: 'relay',
       cwd: `${folderBasename(tab.cwd)}/`,
-      summary: `Despliegue Dual acoplado (Director: ${tab.director})`,
+      summary: `Paneles Dual acoplados en Modo Manual (Director: ${tab.director})`,
       kind: 'session',
     });
   }
@@ -375,7 +440,12 @@ export class RelayState {
       tab.maximizedSlotId = null;
     }
     if (!hasDualAgents(tab)) {
+      tab.collabMode = 'manual';
+      tab.teamPhase = 'idle';
       tab.dualRunState = 'idle';
+      tab.pendingPlan = null;
+      tab.pendingQuestion = null;
+      tab.pendingWakeups = [];
     }
   }
 
@@ -439,7 +509,6 @@ export class RelayState {
     let resolvedId = modelId;
     let resolvedLabel = modelLabel;
 
-    // For agy, if switching effort within the same model family, pick the matching model variant id
     if (slot.kind === 'agy') {
       const familyMatch = this.agentDefaults.agy_models.find(
         (m) =>
@@ -479,6 +548,8 @@ export class RelayState {
     const idx = this.tabs.findIndex((t) => t.id === tabId);
     if (idx === -1) return;
     const [removed] = this.tabs.splice(idx, 1);
+
+    await mcpResetTab(tabId).catch(() => {});
 
     for (const slot of removed.terminals) {
       if (slot.kind === 'fish' && slot.ptyId) {
@@ -584,6 +655,9 @@ export class RelayState {
     if (!tab || !hasDualAgents(tab)) return;
     if (tab.dualRunState === 'running') {
       tab.dualRunState = 'paused';
+      if (tab.teamPhase === 'executing' || tab.teamPhase === 'planning') {
+        tab.teamPhase = 'paused';
+      }
       for (const slot of tab.terminals) {
         if (slot.kind !== 'fish' && slot.isBusy) {
           void this.cancelSlotTurn(tabId, slot.slotId);
@@ -597,8 +671,20 @@ export class RelayState {
         summary: 'Colaboración Dual pausada por la Mente Maestra',
         kind: 'control',
       });
+      void logSessionEvent({
+        tabId: tab.id,
+        workspace: tab.cwd,
+        kind: 'control',
+        actor: 'mastermind',
+        summary: 'Pausa activada por el usuario',
+      });
     } else if (tab.dualRunState === 'paused') {
       tab.dualRunState = 'running';
+      tab.hopCount = 0;
+      tab.consecutiveErrors = 0;
+      if (tab.approvedPlan) {
+        tab.teamPhase = 'executing';
+      }
       tab.activity.push({
         id: makeId('act'),
         ts: nowTime(),
@@ -607,6 +693,14 @@ export class RelayState {
         summary: 'Colaboración Dual reanudada',
         kind: 'control',
       });
+      void logSessionEvent({
+        tabId: tab.id,
+        workspace: tab.cwd,
+        kind: 'control',
+        actor: 'mastermind',
+        summary: 'Colaboración reanudada',
+      });
+      this.drainWakeups(tab);
     }
   }
 
@@ -721,6 +815,455 @@ export class RelayState {
     }
   }
 
+  // ===== Phase 2: Dual Team Orchestrator + MCP Bus =====
+
+  async startTeamObjective(tabId: string, goal: string): Promise<void> {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+
+    if (!hasDualAgents(tab)) {
+      this.addDualToTab(tabId);
+    }
+
+    tab.collabMode = 'team';
+    tab.teamPhase = 'planning';
+    tab.dualRunState = 'running';
+    tab.pendingPlan = null;
+    tab.approvedPlan = null;
+    tab.tasks = [];
+    tab.busMessages = [];
+    tab.contracts = [];
+    tab.locks = [];
+    tab.pendingQuestion = null;
+    tab.hopCount = 0;
+    tab.consecutiveErrors = 0;
+    tab.pendingWakeups = [];
+
+    await mcpResetTab(tab.id).catch(() => {});
+
+    const directorSlot = tab.terminals.find((s) => s.kind === tab.director);
+    if (!directorSlot) return;
+
+    tab.messages.push({
+      id: makeId('msg'),
+      ts: nowTime(),
+      role: 'user',
+      target: `Director ${tab.director} ★`,
+      permission: 'plan',
+      cwd: `${folderBasename(tab.cwd)}/`,
+      text: goal,
+    });
+
+    void logSessionEvent({
+      tabId: tab.id,
+      workspace: tab.cwd,
+      kind: 'session_start',
+      actor: 'mastermind',
+      summary: `Modo Equipo | Director: ${tab.director} | Objetivo: ${goal}`,
+    });
+
+    const peer = tab.director === 'agy' ? 'codex' : 'agy';
+    const planningPrompt = [
+      `Eres el DIRECTOR (${tab.director}) de una sesión colaborativa Dual en Relay junto a ${peer} sobre esta misma carpeta.`,
+      `MENSAJE DE LA MENTE MAESTRA: ${goal}`,
+      `REGLAS DE RESPUESTA DIRECTA EN CHAT:`,
+      `1. NO modifiques ningún archivo ni ejecutes cambios destructivos en este turno.`,
+      `2. Si el mensaje es solo una consulta, duda o pregunta de lectura (por ejemplo preguntar una ruta, estado o explicación) y NO requiere editar archivos ni trabajo en equipo:`,
+      `   - NO llames a \`propose_plan\`.`,
+      `   - Responde directamente de forma clara y concisa en español (tu respuesta aparecerá en el Chat del usuario).`,
+      `3. Si el mensaje SÍ pide crear, editar, corregir, levantar servidores o ejecutar una tarea de desarrollo:`,
+      `   - Analiza brevemente la estructura del proyecto si lo necesitas.`,
+      `   - Llama OBLIGATORIAMENTE a la herramienta MCP \`propose_plan\` del servidor \`relay_bus\` con:`,
+      `     * goal: objetivo resumido`,
+      `     * summary: estrategia breve de reparto en paralelo sin pisarse archivos`,
+      `     * tasks: [{ id: "T1", owner: "${tab.director}", title, details }, { id: "T2", owner: "${peer}", title, details }, ...]`,
+      `     * contracts: lista corta de contratos compartidos (API, tipos, puertos, rutas)`,
+      `   - Después de llamar a \`propose_plan\`, entrega un mensaje breve y amable en español resumiendo tu propuesta y esperando aprobación.`,
+    ].join('\n');
+
+    void this.dispatchToAgentSlot(
+      tab,
+      directorSlot,
+      planningPrompt,
+      'plan',
+      true,
+      `[Director] ${goal}`,
+    );
+  }
+
+  async approvePlan(tabId: string): Promise<void> {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab || !tab.pendingPlan) return;
+
+    const plan = tab.pendingPlan;
+    tab.approvedPlan = plan;
+    tab.pendingPlan = null;
+    tab.tasks = plan.tasks.map((t) => ({ ...t }));
+    tab.teamPhase = 'executing';
+    tab.dualRunState = 'running';
+    tab.hopCount = 0;
+    tab.consecutiveErrors = 0;
+
+    await mcpSeedPlan(plan).catch(() => {});
+
+    tab.messages.push({
+      id: makeId('msg'),
+      ts: nowTime(),
+      role: 'system',
+      target: 'Equipo',
+      text: `Plan aprobado (${plan.tasks.length} subtareas). Lanzando a agy y codex en paralelo conectados al Broker MCP…`,
+    });
+
+    void logSessionEvent({
+      tabId: tab.id,
+      workspace: tab.cwd,
+      kind: 'plan_approved',
+      actor: 'mastermind',
+      summary: `Plan aprobado: ${plan.goal}`,
+      details: plan.tasks.map((t) => `${t.id} [${t.owner}]: ${t.title}`).join('\n'),
+    });
+
+    const agySlot = tab.terminals.find((s) => s.kind === 'agy');
+    const codexSlot = tab.terminals.find((s) => s.kind === 'codex');
+    const execPermission: PermissionMode = tab.permission === 'plan' ? 'autonomous' : tab.permission;
+
+    const taskLines = plan.tasks
+      .map((t) => `- ${t.id} (${t.owner}): ${t.title}${t.details ? ` — ${t.details}` : ''}`)
+      .join('\n');
+    const contractLines =
+      plan.contracts.length > 0
+        ? `Contratos previstos:\n${plan.contracts.map((c) => `- ${c}`).join('\n')}`
+        : '';
+
+    const targets: { slot: TerminalSlot; role: 'director' | 'worker'; peer: 'agy' | 'codex' }[] = [];
+    if (agySlot) {
+      targets.push({
+        slot: agySlot,
+        role: tab.director === 'agy' ? 'director' : 'worker',
+        peer: 'codex',
+      });
+    }
+    if (codexSlot) {
+      targets.push({
+        slot: codexSlot,
+        role: tab.director === 'codex' ? 'director' : 'worker',
+        peer: 'agy',
+      });
+    }
+
+    for (const item of targets) {
+      const myTasks = plan.tasks.filter((t) => t.owner === item.slot.kind);
+      if (myTasks.length === 0 && item.role === 'worker') continue;
+
+      const rolePrompt = [
+        `PLAN APROBADO POR LA MENTE MAESTRA. Objetivo: ${plan.goal}`,
+        `Tu rol: ${item.role === 'director' ? `DIRECTOR (${item.slot.kind})` : `COLABORADOR (${item.slot.kind})`}. Tu compañero: ${item.peer}.`,
+        `Reparto aprobado:\n${taskLines}`,
+        contractLines,
+        `PROTOCOLO MCP (\`relay_bus\`):`,
+        `- Usa \`update_task(task_id, "in_progress"|"done"|"blocked", summary)\` en tus subtareas.`,
+        `- Si defines un esquema/API/tipos compartidos, publícalo inmediatamente con \`publish_contract(name, spec)\`.`,
+        `- Si vas a editar un archivo compartido, usa \`claim_files([ruta])\` antes y \`release_files([ruta])\` al terminar.`,
+        `- Para coordinar entregas o pedir revisión a ${item.peer}, usa \`send_message(to="${item.peer}", msg_type=..., body=...)\`.`,
+        `- Solo si hay una duda ambigua o bloqueo real, llama a \`ask_mastermind(question)\`.`,
+        item.role === 'director'
+          ? `- Cuando todo esté listo y verificado, envía el resumen final con \`send_message(to="mastermind", msg_type="DONE", body=...)\`.`
+          : `- Cuando acabes tus subtareas, avisa al Director con \`send_message(to="${item.peer}", msg_type="DONE", body=...)\`.`,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      void this.dispatchToAgentSlot(
+        tab,
+        item.slot,
+        rolePrompt,
+        execPermission,
+        true,
+        `[${item.role === 'director' ? 'Equipo · Director' : 'Equipo · Colaborador'}] ${plan.goal}`,
+      );
+    }
+  }
+
+  async adjustPlan(tabId: string, feedback: string): Promise<void> {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab || !tab.pendingPlan || !feedback.trim()) return;
+    const directorSlot = tab.terminals.find((s) => s.kind === tab.director);
+    if (!directorSlot) return;
+
+    tab.teamPhase = 'planning';
+    tab.dualRunState = 'running';
+
+    tab.messages.push({
+      id: makeId('msg'),
+      ts: nowTime(),
+      role: 'user',
+      target: `Ajuste de plan → ${tab.director} ★`,
+      text: feedback.trim(),
+    });
+
+    const prompt = [
+      `La Mente Maestra solicita ajustar el plan anterior con este comentario: ${feedback.trim()}`,
+      `NO modifiques archivos todavía. Vuelve a llamar a \`propose_plan\` con el plan actualizado y resume los cambios en español.`,
+    ].join('\n');
+
+    void this.dispatchToAgentSlot(
+      tab,
+      directorSlot,
+      prompt,
+      'plan',
+      true,
+      `[Ajuste de plan] ${feedback.trim()}`,
+    );
+  }
+
+  cancelPlan(tabId: string): void {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+    tab.pendingPlan = null;
+    tab.teamPhase = 'idle';
+    tab.dualRunState = 'idle';
+    tab.messages.push({
+      id: makeId('msg'),
+      ts: nowTime(),
+      role: 'system',
+      target: 'Equipo',
+      text: 'Plan cancelado. No se ha modificado ningún archivo.',
+    });
+  }
+
+  async answerMastermindQuestion(tabId: string, answer: string): Promise<void> {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab || !tab.pendingQuestion || !answer.trim()) return;
+
+    const q = tab.pendingQuestion;
+    tab.pendingQuestion = null;
+    tab.teamPhase = 'executing';
+    tab.dualRunState = 'running';
+
+    tab.messages.push({
+      id: makeId('msg'),
+      ts: nowTime(),
+      role: 'user',
+      target: `Respuesta → ${q.from}`,
+      text: answer.trim(),
+    });
+
+    await mcpPostMastermind(tab.id, q.from, 'ANSWER', answer.trim()).catch(() => {});
+
+    void logSessionEvent({
+      tabId: tab.id,
+      workspace: tab.cwd,
+      kind: 'mastermind_answer',
+      actor: 'mastermind',
+      summary: `Respuesta a ${q.from}: ${answer.trim()}`,
+    });
+
+    const agentKind = q.from === 'codex' ? 'codex' : 'agy';
+    this.queueWakeup(tab, agentKind);
+    this.drainWakeups(tab);
+  }
+
+  handleMcpEvent(ev: McpBusEvent): void {
+    const tabId =
+      ev.kind === 'plan_proposed'
+        ? ev.plan.tab_id
+        : ev.kind === 'message'
+          ? ev.message.tab_id
+          : ev.kind === 'contract'
+            ? ev.contract.tab_id
+            : ev.kind === 'mastermind_question'
+              ? ev.question.tab_id
+              : ev.tab_id;
+
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+
+    switch (ev.kind) {
+      case 'plan_proposed': {
+        tab.pendingPlan = ev.plan;
+        tab.tasks = ev.plan.tasks.map((t) => ({ ...t }));
+        tab.teamPhase = 'awaiting_approval';
+        tab.dualRunState = 'idle';
+        void logSessionEvent({
+          tabId: tab.id,
+          workspace: tab.cwd,
+          kind: 'plan_proposed',
+          actor: ev.plan.director,
+          summary: ev.plan.summary || ev.plan.goal,
+          details: ev.plan.tasks.map((t) => `${t.id} [${t.owner}]: ${t.title}`).join('\n'),
+        });
+        break;
+      }
+
+      case 'message': {
+        tab.busMessages.push(ev.message);
+        if (this.activeChatView !== 'agents' || this.activeTabId !== tab.id) {
+          tab.unreadAgentMessages += 1;
+        }
+        void logSessionEvent({
+          tabId: tab.id,
+          workspace: tab.cwd,
+          kind: 'mcp_message',
+          actor: `${ev.message.from}→${ev.message.to}`,
+          summary: `${ev.message.msg_type}${ev.message.task_id ? ` (${ev.message.task_id})` : ''}: ${ev.message.body}`,
+        });
+
+        if (ev.message.to === 'mastermind') {
+          tab.messages.push({
+            id: makeId('msg'),
+            ts: nowTime(),
+            role: 'director',
+            target: `${ev.message.from} ★ · ${ev.message.msg_type}`,
+            text: ev.message.body,
+          });
+          if (ev.message.msg_type === 'DONE') {
+            tab.teamPhase = 'completed';
+            tab.dualRunState = 'idle';
+            tab.pendingWakeups = [];
+          }
+        } else if (
+          (ev.message.to === 'agy' || ev.message.to === 'codex') &&
+          ev.message.from !== 'mastermind' &&
+          tab.teamPhase === 'executing' &&
+          tab.dualRunState === 'running'
+        ) {
+          // Avoid redundant wakeup when target agent already completed all its assigned tasks and receives a passive DONE notice
+          const recipientTasks = tab.tasks.filter((t) => t.owner === ev.message.to);
+          const recipientAllDone =
+            recipientTasks.length > 0 && recipientTasks.every((t) => t.status === 'done');
+          const isPassiveDoneForWorker =
+            ev.message.to !== tab.director && ev.message.msg_type === 'DONE' && recipientAllDone;
+
+          if (!isPassiveDoneForWorker) {
+            this.queueWakeup(tab, ev.message.to);
+            this.drainWakeups(tab);
+          }
+        }
+        break;
+      }
+
+      case 'contract': {
+        const idx = tab.contracts.findIndex((c) => c.name === ev.contract.name);
+        if (idx >= 0) {
+          tab.contracts[idx] = ev.contract;
+        } else {
+          tab.contracts.push(ev.contract);
+        }
+        void logSessionEvent({
+          tabId: tab.id,
+          workspace: tab.cwd,
+          kind: 'contract',
+          actor: ev.contract.author,
+          summary: ev.contract.name,
+          details: ev.contract.spec,
+        });
+        break;
+      }
+
+      case 'task_updated': {
+        const task = tab.tasks.find((t) => t.id === ev.task_id);
+        if (task) {
+          task.status = ev.status;
+          task.summary = ev.summary;
+        } else {
+          tab.tasks.push({
+            id: ev.task_id,
+            owner: ev.by,
+            title: ev.task_id,
+            details: '',
+            status: ev.status,
+            summary: ev.summary,
+          });
+        }
+        void logSessionEvent({
+          tabId: tab.id,
+          workspace: tab.cwd,
+          kind: 'task',
+          actor: ev.by,
+          summary: `${ev.task_id} -> ${ev.status}${ev.summary ? ` (${ev.summary})` : ''}`,
+        });
+        break;
+      }
+
+      case 'locks_changed': {
+        tab.locks = ev.locks;
+        break;
+      }
+
+      case 'mastermind_question': {
+        tab.pendingQuestion = ev.question;
+        tab.teamPhase = 'waiting_mastermind';
+        tab.dualRunState = 'paused';
+        tab.pendingWakeups = [];
+        void logSessionEvent({
+          tabId: tab.id,
+          workspace: tab.cwd,
+          kind: 'question',
+          actor: ev.question.from,
+          summary: ev.question.question,
+          details: ev.question.context ?? undefined,
+        });
+        break;
+      }
+    }
+  }
+
+  private queueWakeup(tab: WorkspaceTab, agent: 'agy' | 'codex'): void {
+    if (!tab.pendingWakeups.includes(agent)) {
+      tab.pendingWakeups.push(agent);
+    }
+  }
+
+  private drainWakeups(tab: WorkspaceTab): void {
+    if (tab.teamPhase !== 'executing' || tab.dualRunState !== 'running') return;
+    if (tab.pendingWakeups.length === 0) return;
+
+    const remaining: ('agy' | 'codex')[] = [];
+    for (const agent of tab.pendingWakeups) {
+      const slot = tab.terminals.find((s) => s.kind === agent);
+      if (!slot) continue;
+      if (slot.isBusy) {
+        remaining.push(agent);
+        continue;
+      }
+      if (tab.hopCount >= this.maxHops) {
+        tab.dualRunState = 'paused';
+        tab.teamPhase = 'paused';
+        tab.messages.push({
+          id: makeId('msg'),
+          ts: nowTime(),
+          role: 'system',
+          target: 'Protección de cuotas',
+          text: `Límite anti-bucle alcanzado (${this.maxHops} relevos automáticos). Revisa el avance y pulsa ▶ Reanudar si deseas continuar.`,
+        });
+        remaining.push(agent);
+        break;
+      }
+
+      tab.hopCount += 1;
+      const execPermission: PermissionMode =
+        tab.permission === 'plan' ? 'autonomous' : tab.permission;
+      const wakeupPrompt = [
+        `[BUS relay_bus — Relevo #${tab.hopCount}] Tienes mensajes o contratos nuevos del equipo.`,
+        `1. Llama a \`read_messages(since_id=0)\` para revisar el estado actual del bus.`,
+        `2. Atiende los mensajes pendientes que vayan dirigidos a ti (${agent}), actualiza tus tareas con \`update_task\` y coordina el cierre.`,
+        agent === tab.director
+          ? `3. Si todas las subtareas ya están completadas y verificadas, envía el resumen final con \`send_message(to="mastermind", msg_type="DONE", body=...)\`.`
+          : `3. Cuando termines tu parte, avisa al Director con \`send_message(to="${tab.director}", msg_type="DONE", body=...)\`.`,
+      ].join('\n');
+
+      void this.dispatchToAgentSlot(
+        tab,
+        slot,
+        wakeupPrompt,
+        execPermission,
+        true,
+        `[Relevo MCP #${tab.hopCount}] Coordinando vía relay_bus`,
+      );
+    }
+    tab.pendingWakeups = remaining;
+  }
+
   handleAgentEvent(ev: AgentStreamEvent): void {
     for (const tab of this.tabs) {
       const slot = tab.terminals.find((s) => s.slotId === ev.slot_id);
@@ -784,6 +1327,15 @@ export class RelayState {
               tool.exitCode = ev.exit_code;
               tool.durationMs = ev.duration_ms;
             }
+            if (tool?.isCommand) {
+              void logSessionEvent({
+                tabId: tab.id,
+                workspace: tab.cwd,
+                kind: 'command',
+                actor: slot.kind,
+                summary: `${tool.cwd} $ ${tool.summary} -> exit ${ev.exit_code ?? 0}`,
+              });
+            }
           }
           const liveRec = tab.liveCommands.find(
             (c) => c.id === `agent-cmd-${ev.tool_id}` && c.status === 'running',
@@ -797,9 +1349,16 @@ export class RelayState {
 
         case 'done': {
           slot.isBusy = false;
+          tab.consecutiveErrors = 0;
           if (currentTurn && currentTurn.status === 'running') {
             if (!currentTurn.responseText.trim() && ev.final_text) {
               currentTurn.responseText = ev.final_text;
+            }
+            // Safety net: no tool step can remain visually stuck in `running` once the turn finishes
+            for (const tool of currentTurn.tools) {
+              if (tool.status === 'running') {
+                tool.status = 'done';
+              }
             }
             currentTurn.deniedActions = ev.denied_actions;
             currentTurn.inputTokens = ev.input_tokens;
@@ -814,6 +1373,66 @@ export class RelayState {
               c.finishedAt = now;
             }
           }
+
+          // Mirror Director responses directly into Chat when in Team mode
+          const finalReply = currentTurn?.responseText.trim() ?? '';
+          if (tab.collabMode === 'team' && slot.kind === tab.director) {
+            if (tab.teamPhase === 'planning' && !tab.pendingPlan) {
+              // Read-only consultation / direct answer from Orchestrator (no Plan Card needed)
+              tab.teamPhase = 'idle';
+              tab.dualRunState = 'idle';
+              if (finalReply) {
+                tab.messages.push({
+                  id: makeId('msg'),
+                  ts: nowTime(),
+                  role: 'director',
+                  target: `${slot.kind} ★`,
+                  text: finalReply,
+                });
+              }
+            } else if (tab.teamPhase === 'awaiting_approval' && finalReply) {
+              // Director proposed a plan AND wrote a summary -> mirror summary in Chat right alongside the Plan Card
+              const alreadyPosted = tab.messages
+                .slice(-3)
+                .some((m) => m.role === 'director' && m.text === finalReply);
+              if (!alreadyPosted) {
+                tab.messages.push({
+                  id: makeId('msg'),
+                  ts: nowTime(),
+                  role: 'director',
+                  target: `${slot.kind} ★`,
+                  text: finalReply,
+                });
+              }
+            }
+          }
+
+          // Drain queued MCP wakeups now that this agent is idle
+          if (tab.teamPhase === 'executing' && tab.dualRunState === 'running') {
+            this.drainWakeups(tab);
+
+            // Mirror Director's reply into Chat whenever it finishes a turn in Team execution
+            if (slot.kind === tab.director && finalReply) {
+              const alreadyPosted = tab.messages
+                .slice(-4)
+                .some((m) => m.role === 'director' && m.text === finalReply);
+              if (!alreadyPosted) {
+                tab.messages.push({
+                  id: makeId('msg'),
+                  ts: nowTime(),
+                  role: 'director',
+                  target: `${slot.kind} ★`,
+                  text: finalReply,
+                });
+              }
+              const anyBusy = tab.terminals.some((t) => t.kind !== 'fish' && t.isBusy);
+              const allDone = tab.tasks.length > 0 && tab.tasks.every((t) => t.status === 'done');
+              if (!anyBusy && tab.pendingWakeups.length === 0 && allDone) {
+                tab.teamPhase = 'completed';
+                tab.dualRunState = 'idle';
+              }
+            }
+          }
           break;
         }
 
@@ -823,6 +1442,32 @@ export class RelayState {
             currentTurn.status = 'error';
             currentTurn.errorMessage = ev.message;
             currentTurn.durationMs = Date.now() - currentTurn.startedAt;
+          }
+          if (tab.teamPhase === 'planning') {
+            tab.teamPhase = 'idle';
+            tab.dualRunState = 'idle';
+            tab.pendingWakeups = [];
+            tab.messages.push({
+              id: makeId('msg'),
+              ts: nowTime(),
+              role: 'system',
+              target: `${slot.kind} ★`,
+              text: `Error durante la planificación: ${ev.message}`,
+            });
+          } else if (tab.teamPhase === 'executing') {
+            tab.consecutiveErrors += 1;
+            if (tab.consecutiveErrors >= 2) {
+              tab.dualRunState = 'paused';
+              tab.teamPhase = 'paused';
+              tab.pendingWakeups = [];
+              tab.messages.push({
+                id: makeId('msg'),
+                ts: nowTime(),
+                role: 'system',
+                target: 'Escalado automático',
+                text: `Se produjeron 2 fallos consecutivos (${ev.message}). Colaboración pausada para revisión de la Mente Maestra.`,
+              });
+            }
           }
           break;
         }
@@ -848,6 +1493,8 @@ export class RelayState {
     slot: TerminalSlot,
     prompt: string,
     permissionOverride?: PermissionMode,
+    attachMcp = false,
+    displayPrompt?: string,
   ): Promise<void> {
     const perm = permissionOverride ?? tab.permission;
     slot.appliedPermission = perm;
@@ -857,7 +1504,7 @@ export class RelayState {
     slot.turns.push({
       id: makeId('turn'),
       ts: nowTime(),
-      prompt,
+      prompt: displayPrompt ?? prompt,
       permission: perm,
       responseText: '',
       tools: [],
@@ -871,6 +1518,7 @@ export class RelayState {
     });
 
     await runAgentTurn({
+      tabId: tab.id,
       slotId: slot.slotId,
       kind: slot.kind,
       permission: perm,
@@ -878,6 +1526,7 @@ export class RelayState {
       sessionId: slot.sessionId,
       model: slot.modelId || null,
       effort: slot.effort || null,
+      attachMcp,
       prompt,
     }).catch((err) => {
       slot.isBusy = false;
@@ -894,7 +1543,7 @@ export class RelayState {
     const slot = tab?.terminals.find((s) => s.slotId === slotId);
     if (!tab || !slot || slot.kind === 'fish') return;
     tab.permission = 'autonomous';
-    await this.dispatchToAgentSlot(tab, slot, prompt, 'autonomous');
+    await this.dispatchToAgentSlot(tab, slot, prompt, 'autonomous', tab.collabMode === 'team');
   }
 
   async sendChatPrompt(tabId: string, rawText: string): Promise<void> {
@@ -902,6 +1551,23 @@ export class RelayState {
     if (!text) return;
     const tab = this.tabs.find((t) => t.id === tabId);
     if (!tab) return;
+
+    // Intercept `/dual <objetivo>` or `/team <objetivo>` even in Manual mode
+    const dualMatch = text.match(/^\/(dual|team)\b\s*(.*)$/is);
+    if (dualMatch) {
+      const goal = dualMatch[2].trim();
+      if (!goal) {
+        if (hasDualAgents(tab)) {
+          this.setTabCollabMode(tab.id, 'team');
+        } else {
+          this.addDualToTab(tab.id);
+          this.setTabCollabMode(tab.id, 'team');
+        }
+        return;
+      }
+      await this.startTeamObjective(tab.id, goal);
+      return;
+    }
 
     if (tab.terminals.length === 0) {
       tab.messages.push({
@@ -914,12 +1580,63 @@ export class RelayState {
       return;
     }
 
-    // Intercept Relay local slash commands (/effort, /model, /mode, /permissions, /new, /clear, /stop, /usage)
+    // Local Relay slash commands
     if (text.startsWith('/')) {
       const handled = await this.tryHandleLocalSlashCommand(tab, text);
       if (handled) return;
     }
 
+    // If an agent is waiting on `ask_mastermind`, treat the user's message as the answer!
+    if (tab.pendingQuestion) {
+      await this.answerMastermindQuestion(tab.id, text);
+      return;
+    }
+
+    // If awaiting Plan approval: short confirmation approves, anything else adjusts the plan
+    if (tab.teamPhase === 'awaiting_approval' && tab.pendingPlan && !text.startsWith('@')) {
+      const normalized = text.trim().toLowerCase().replace(/[!.,]+$/, '');
+      if (['si', 'sí', 'ok', 'vale', 'dale', 'procede', 'aprobar', 'aprobado', 'adelante'].includes(normalized)) {
+        await this.approvePlan(tab.id);
+      } else {
+        await this.adjustPlan(tab.id, text);
+      }
+      return;
+    }
+
+    // If in Team mode and no explicit @mention override, route through the Orchestrator!
+    if (tab.collabMode === 'team' && hasDualAgents(tab) && !text.startsWith('@')) {
+      if (tab.teamPhase === 'idle' || tab.teamPhase === 'completed') {
+        await this.startTeamObjective(tab.id, text);
+        return;
+      }
+      // Steering/follow-up message to the Director during an active or paused Team session
+      const directorSlot = tab.terminals.find((s) => s.kind === tab.director);
+      if (directorSlot) {
+        tab.dualRunState = 'running';
+        tab.teamPhase = 'executing';
+        tab.messages.push({
+          id: makeId('msg'),
+          ts: nowTime(),
+          role: 'user',
+          target: `Director ${tab.director} ★`,
+          permission: tab.permission,
+          cwd: `${folderBasename(tab.cwd)}/`,
+          text,
+        });
+        void logSessionEvent({
+          tabId: tab.id,
+          workspace: tab.cwd,
+          kind: 'steering',
+          actor: 'mastermind',
+          summary: text,
+        });
+        const execPerm: PermissionMode = tab.permission === 'plan' ? 'autonomous' : tab.permission;
+        void this.dispatchToAgentSlot(tab, directorSlot, text, execPerm, true);
+        return;
+      }
+    }
+
+    // Manual mode routing (or explicit @mention override)
     let cleanPrompt = text;
     let targetSlots: TerminalSlot[] = [];
     let targetLabel = '';
@@ -964,12 +1681,6 @@ export class RelayState {
       }
     }
 
-    if (hasDualAgents(tab) && (tab.dualRunState === 'idle' || tab.dualRunState === 'paused')) {
-      if (targetSlots.some((s) => s.kind === 'agy' || s.kind === 'codex')) {
-        tab.dualRunState = 'running';
-      }
-    }
-
     const activeCwd = targetSlots[0]?.displayCwd ?? `${folderBasename(tab.cwd)}/`;
 
     tab.messages.push({
@@ -1006,8 +1717,16 @@ export class RelayState {
           });
         });
       } else {
-        void this.dispatchToAgentSlot(tab, slot, cleanPrompt);
+        void this.dispatchToAgentSlot(tab, slot, cleanPrompt, undefined, false);
       }
+
+      void logSessionEvent({
+        tabId: tab.id,
+        workspace: tab.cwd,
+        kind: 'prompt',
+        actor: slot.kind,
+        summary: cleanPrompt,
+      });
 
       tab.activity.push({
         id: makeId('act'),

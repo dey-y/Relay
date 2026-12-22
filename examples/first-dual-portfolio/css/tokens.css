@@ -1,0 +1,106 @@
+/* ==========================================================================
+   Design Tokens — Portfolio Mateo Soler
+   Sistema de variables semánticas para modo claro y oscuro (baja fatiga visual)
+   ========================================================================== */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* Superficies */
+  --bg: #f6f4ef;
+  --surface: #fcfbf8;
+  --surface-subtle: #eeeae1;
+  --surface-hover: #e7e2d6;
+  --backdrop: rgba(20, 22, 26, 0.56);
+
+  /* Tipografía y contraste */
+  --text: #181a1e;
+  --text-secondary: #4c515b;
+  --muted: #686e7a;
+
+  /* Bordes */
+  --border: #dcd7cc;
+  --border-strong: #c2bba9;
+
+  /* Acento sobrio (índigo editorial) */
+  --accent: #1e4b75;
+  --accent-hover: #163959;
+  --accent-soft: rgba(30, 75, 117, 0.1);
+  --accent-contrast: #faf9f6;
+
+  /* Estados */
+  --success: #1f6b48;
+  --success-soft: rgba(31, 107, 72, 0.11);
+  --error: #a6342a;
+  --error-soft: rgba(166, 52, 42, 0.1);
+
+  /* Sombras discretas */
+  --shadow-sm: 0 1px 2px rgba(20, 22, 26, 0.05);
+  --shadow-modal: 0 24px 60px rgba(15, 18, 24, 0.22);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Superficies */
+  --bg: #121418;
+  --surface: #181b21;
+  --surface-subtle: #1f232b;
+  --surface-hover: #262b35;
+  --backdrop: rgba(6, 8, 12, 0.72);
+
+  /* Tipografía y contraste */
+  --text: #eceae4;
+  --text-secondary: #b6b9c2;
+  --muted: #8b909c;
+
+  /* Bordes */
+  --border: #2a2f3a;
+  --border-strong: #3d4454;
+
+  /* Acento sobrio */
+  --accent: #7db4e8;
+  --accent-hover: #9bc7f0;
+  --accent-soft: rgba(125, 180, 232, 0.14);
+  --accent-contrast: #0f1318;
+
+  /* Estados */
+  --success: #62c191;
+  --success-soft: rgba(98, 193, 145, 0.14);
+  --error: #e87c72;
+  --error-soft: rgba(232, 124, 114, 0.14);
+
+  /* Sombras discretas */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-modal: 0 28px 70px rgba(0, 0, 0, 0.55);
+}
+
+:root {
+  /* Familias tipográficas */
+  --font-serif: "Iowan Old Style", "Palatino Linotype", "URW Palladio L", Georgia, serif;
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Escala tipográfica */
+  --text-xs: 0.78rem;
+  --text-sm: 0.89rem;
+  --text-base: 1rem;
+  --text-lg: 1.15rem;
+  --text-xl: 1.45rem;
+  --text-2xl: clamp(1.75rem, 2.6vw, 2.3rem);
+  --text-hero: clamp(2.25rem, 4.4vw, 3.6rem);
+
+  /* Espaciado y layout */
+  --container-max: 70rem;
+  --gutter: clamp(1.15rem, 3vw, 2.25rem);
+  --section-py: clamp(3.5rem, 6.5vw, 5.5rem);
+
+  /* Radios y transiciones */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur: 200ms;
+}

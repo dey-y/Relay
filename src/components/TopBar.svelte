@@ -4,6 +4,7 @@
     computeTabTitle,
     hasDualAgents,
     type AgentKind,
+    type CollaborationMode,
     type RailSection,
     type TabPreset,
     type WorkspaceTab,
@@ -19,6 +20,7 @@
     onCreateTab: (preset: TabPreset, cwd?: string) => void;
     onCloseTab: (id: string) => void;
     onAddPanelToActiveTab: (kind: AgentKind) => void;
+    onSetCollabMode: (tabId: string, mode: CollaborationMode) => void;
     onSetDirector: (tabId: string, director: 'agy' | 'codex') => void;
     onTogglePause: (tabId: string) => void;
     onToggleChat: () => void;
@@ -35,6 +37,7 @@
     onCreateTab,
     onCloseTab,
     onAddPanelToActiveTab,
+    onSetCollabMode,
     onSetDirector,
     onTogglePause,
     onToggleChat,
@@ -274,6 +277,25 @@
     {/if}
 
     {#if activeTab && activeIsDual}
+      <div class="collab-seg" role="group" aria-label="Modo de colaboración Dual">
+        <button
+          type="button"
+          class={['collab-btn', { active: activeTab.collabMode === 'manual' }]}
+          title="Paneles independientes (sin orquestación automática)"
+          onclick={() => onSetCollabMode(activeTab.id, 'manual')}
+        >
+          Manual
+        </button>
+        <button
+          type="button"
+          class={['collab-btn team', { active: activeTab.collabMode === 'team' }]}
+          title="Orquestar en Equipo vía Broker MCP (Plan inicial obligatorio)"
+          onclick={() => onSetCollabMode(activeTab.id, 'team')}
+        >
+          Equipo
+        </button>
+      </div>
+
       <div class="menu-anchor">
         <button
           type="button"
@@ -283,6 +305,7 @@
           onclick={(e) => {
             e.stopPropagation();
             newMenuOpen = false;
+            addPanelMenuOpen = false;
             directorMenuOpen = !directorMenuOpen;
           }}
         >
@@ -526,6 +549,43 @@
     align-items: center;
     gap: 5px;
     flex-shrink: 0;
+  }
+
+  .collab-seg {
+    display: inline-flex;
+    align-items: center;
+    height: 25px;
+    padding: 2px;
+    gap: 2px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+
+  .collab-btn {
+    height: 19px;
+    padding: 0 7px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    transition: background var(--transition-fast), color var(--transition-fast);
+  }
+
+  .collab-btn:hover {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .collab-btn.active {
+    background: var(--surface-elevated);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  .collab-btn.team.active {
+    background: var(--primary);
+    color: var(--on-primary);
   }
 
   .director-pill {
