@@ -4,9 +4,11 @@
   interface Props {
     activeSection: RailSection;
     onSelect: (section: RailSection) => void;
+    projectsOpen: boolean;
+    onToggleProjects: () => void;
   }
 
-  let { activeSection, onSelect }: Props = $props();
+  let { activeSection, onSelect, projectsOpen, onToggleProjects }: Props = $props();
 
   const mainItems: { id: RailSection; label: string }[] = [
     { id: 'work', label: 'Trabajo' },
@@ -42,6 +44,19 @@
   </div>
 
   <nav class="rail-nav">
+    <button
+      type="button"
+      class={['rail-btn', { active: projectsOpen }]}
+      title="Proyectos y Chats (Ctrl+Shift+B)"
+      aria-label="Proyectos y Chats"
+      aria-pressed={projectsOpen}
+      onclick={onToggleProjects}
+    >
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.5 6.5a2 2 0 0 1 2-2h4.2l1.8 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z" />
+      </svg>
+    </button>
+    <div class="rail-divider" aria-hidden="true"></div>
     {#each mainItems as item (item.id)}
       <button
         type="button"
@@ -140,6 +155,13 @@
   .rail-spacer {
     flex: 1;
     width: 100%;
+  }
+
+  .rail-divider {
+    width: 18px;
+    height: 1px;
+    background: var(--border);
+    margin: 3px 0;
   }
 
   .rail-btn {

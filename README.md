@@ -30,6 +30,7 @@ Antes de Relay, combinar ambos agentes en un mismo proyecto obligaba a abrir var
 - **Modo Manual y Modo Equipo (Broker MCP `relay_bus`):** arranque en Manual por defecto; al pasar a **Equipo** (o con `/dual <objetivo>`), el agente líder propone un **Plan inicial obligatorio** antes de editar nada y coordina subtareas, contratos y candados con el segundo agente.
 - **Relevo inteligente (`⇄ Relevar`) y Modo Aislado (`git worktree`):** traspasa el liderazgo con resumen de turnos, estado Git y tareas pendientes en un clic, o activa `⎇ Aislado` para que cada agente trabaje en su propio *worktree* temporal con visor comparativo de diffs y merge seguro.
 - **Cuotas, Tokens en vivo y Mapa de calor:** anillos SVG leyendo `agy usage --json` y rollouts de `~/.codex/sessions/`, micro-lectura 5 h en la barra superior, telemetría de tokens en directo en cada panel, mapa de calor de los últimos 6 meses y trazas locales en `~/.local/share/relay/` con exportación manual a Obsidian (`MyVault`).
+- **Proyectos y Chats:** cajón lateral con `Ctrl+Shift+B` para organizar proyectos fijados y conversaciones guardadas; las pestañas vacías muestran `Ctrl+N` para empezar a crear sin ruido visual.
 
 ---
 
@@ -37,7 +38,8 @@ Antes de Relay, combinar ambos agentes en un mismo proyecto obligaba a abrir var
 
 | Atajo / Comando | Acción |
 | :--- | :--- |
-| `Ctrl+N` | Paleta rápida para acoplar `agy`, `codex`, `fish`, `Dual` o nueva pestaña |
+| `Ctrl+N` | Abrir la paleta rápida para acoplar `agy`, `codex`, `fish`, `Dual` o nueva pestaña; también inicia desde el estado vacío |
+| `Ctrl+Shift+B` | Abrir / cerrar el cajón lateral de Proyectos y Chats |
 | `Ctrl+B` | Plegar / desplegar el Centro de mando (Chat) |
 | `Alt+1` … `Alt+9` / `Alt+←` `Alt+→` | Cambiar de foco entre paneles |
 | `Alt+Z` | Maximizar / restaurar el panel activo |
@@ -63,6 +65,7 @@ Compila el binario *release* optimizado, instala el icono vectorial (`hicolor`) 
 ```
 
 Tras instalar, puedes abrirlo directamente desde **`Win+R` → `relay`** (Caelestia launcher) o ejecutando `relay` / `relay .` desde cualquier terminal.
+El instalador sustituye el binario de forma atómica, por lo que también es seguro actualizar Relay mientras está abierto.
 
 ## Desarrollo y validación
 

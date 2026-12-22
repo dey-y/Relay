@@ -159,6 +159,43 @@ export interface SessionSummary {
   modified_epoch: number;
 }
 
+export interface RelaySessionSummary {
+  id: string;
+  title: string;
+  updated_at: number;
+  file_name: string;
+}
+
+export interface RelayProjectSummary {
+  id: string;
+  name: string;
+  path: string;
+  pinned: boolean;
+  sessions: RelaySessionSummary[];
+}
+
+export interface RelaySessionSnapshot {
+  id: string;
+  created_at: number;
+  project_id: string;
+  project_name: string;
+  project_path: string;
+  title: string;
+  updated_at: number;
+  messages: ChatMessage[];
+  terminals: Array<{
+    kind: AgentKind;
+    session_id: string | null;
+    model_id: string;
+    model_label: string;
+    effort: ReasoningEffort;
+    cwd: string;
+    display_cwd: string;
+    turns: AgentTurn[];
+  }>;
+  director: 'agy' | 'codex';
+}
+
 export interface RelayConfig {
   window_opacity: number;
   caelestia_sync: boolean;
@@ -456,6 +493,9 @@ export interface ActivityEntry {
 
 export interface WorkspaceTab {
   id: string;
+  createdAt: number;
+  title: string;
+  projectId: string;
   cwd: string;
   director: 'agy' | 'codex';
   permission: PermissionMode;

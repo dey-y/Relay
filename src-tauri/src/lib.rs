@@ -8,6 +8,7 @@ mod history;
 mod mcp;
 mod pty;
 mod quotas;
+mod sessions;
 mod worktree;
 
 use activity::ActivityHeatmapData;
@@ -261,6 +262,41 @@ async fn cleanup_worktrees(session: WorktreeSession) -> Result<(), String> {
         .map_err(|e| format!("Error limpiando worktrees: {e}"))?
 }
 
+#[tauri::command]
+fn save_relay_session(session: serde_json::Value) -> Result<(), String> {
+    sessions::save_relay_session(session)
+}
+
+#[tauri::command]
+fn list_relay_projects() -> Result<Vec<sessions::RelayProjectSummary>, String> {
+    sessions::list_relay_projects()
+}
+
+#[tauri::command]
+fn load_relay_session(project: String, session_id: String) -> Result<serde_json::Value, String> {
+    sessions::load_relay_session(project, session_id)
+}
+
+#[tauri::command]
+fn rename_relay_session(project: String, session_id: String, title: String) -> Result<(), String> {
+    sessions::rename_relay_session(project, session_id, title)
+}
+
+#[tauri::command]
+fn delete_relay_session(project: String, session_id: String) -> Result<(), String> {
+    sessions::delete_relay_session(project, session_id)
+}
+
+#[tauri::command]
+fn add_pinned_project(project: serde_json::Value) -> Result<(), String> {
+    sessions::add_pinned_project(project)
+}
+
+#[tauri::command]
+fn remove_pinned_project(project_id: String) -> Result<(), String> {
+    sessions::remove_pinned_project(project_id)
+}
+
 fn resolve_initial_cwd() -> String {
     let from_arg = std::env::args()
         .skip(1)
@@ -341,7 +377,14 @@ pub fn run() {
             create_isolated_worktrees,
             inspect_worktree_diffs,
             apply_worktree_agent,
-            cleanup_worktrees
+            cleanup_worktrees,
+            save_relay_session,
+            list_relay_projects,
+            load_relay_session,
+            rename_relay_session,
+            delete_relay_session,
+            add_pinned_project,
+            remove_pinned_project
         ])
         .build(tauri::generate_context!())
         .expect("error al inicializar Relay");

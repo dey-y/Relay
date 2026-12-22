@@ -17,8 +17,9 @@ nix develop -c cargo tauri build --no-bundle
 echo "[2/4] Instalando binario release en $BIN_STORE/relay..."
 mkdir -p "$BIN_STORE" "$HOME/.local/bin" "$APPS_DIR" \
   "$ICON_512_DIR" "$ICON_256_DIR" "$ICON_128_DIR" "$ICON_32_DIR"
-cp -f "$REPO_DIR/src-tauri/target/release/relay" "$BIN_STORE/relay"
-chmod +x "$BIN_STORE/relay"
+cp -f "$REPO_DIR/src-tauri/target/release/relay" "$BIN_STORE/relay.new"
+chmod +x "$BIN_STORE/relay.new"
+mv -f "$BIN_STORE/relay.new" "$BIN_STORE/relay"
 
 echo "[3/4] Generando lanzador nativo con entorno Nix en $WRAPPER_BIN..."
 GIO_MODS="$(nix develop -c bash -c 'printf %s "${GIO_EXTRA_MODULES:-}"')"

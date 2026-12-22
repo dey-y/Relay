@@ -19,6 +19,8 @@ import type {
   PlanProposal,
   QuotasSnapshot,
   RelayConfig,
+  RelayProjectSummary,
+  RelaySessionSnapshot,
   SessionSummary,
   SpawnedPty,
   WorktreeComparison,
@@ -211,6 +213,41 @@ export async function readHistorySession(logPath: string): Promise<string> {
 export async function exportSessionToVault(logPath: string, topic: string): Promise<string> {
   if (!isTauriRuntime()) return '';
   return invoke<string>('export_session_to_vault', { logPath, topic });
+}
+
+export async function saveRelaySession(session: RelaySessionSnapshot): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('save_relay_session', { session });
+}
+
+export async function listRelayProjects(): Promise<RelayProjectSummary[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<RelayProjectSummary[]>('list_relay_projects');
+}
+
+export async function loadRelaySession(project: string, sessionId: string): Promise<RelaySessionSnapshot> {
+  if (!isTauriRuntime()) throw new Error('Las sesiones persistidas requieren Relay nativo');
+  return invoke<RelaySessionSnapshot>('load_relay_session', { project, sessionId });
+}
+
+export async function renameRelaySession(project: string, sessionId: string, title: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('rename_relay_session', { project, sessionId, title });
+}
+
+export async function deleteRelaySession(project: string, sessionId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('delete_relay_session', { project, sessionId });
+}
+
+export async function addPinnedProject(project: { id?: string; name: string; path: string }): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('add_pinned_project', { project });
+}
+
+export async function removePinnedProject(projectId: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('remove_pinned_project', { projectId });
 }
 
 export async function loadConfig(): Promise<LoadedConfig> {

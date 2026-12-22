@@ -3,6 +3,7 @@
   import ActivityView from './components/ActivityView.svelte';
   import HistoryView from './components/HistoryView.svelte';
   import IconRail from './components/IconRail.svelte';
+  import ProjectsDrawer from './components/ProjectsDrawer.svelte';
   import QuickPanelModal from './components/QuickPanelModal.svelte';
   import QuotasView from './components/QuotasView.svelte';
   import SettingsView from './components/SettingsView.svelte';
@@ -13,12 +14,16 @@
     getAgentDefaults,
     getCaelestiaScheme,
     getInitialCwd,
+    addPinnedProject,
+    deleteRelaySession,
     onAgentEvent,
     onCaelestiaSchemeChanged,
     onMcpEvent,
     onPtyCommands,
     onPtyCwd,
     onPtyExit,
+    removePinnedProject,
+    renameRelaySession,
   } from './lib/ipc';
   import { RelayState } from './lib/state.svelte';
   import { hasDualAgents } from './lib/types';
@@ -35,6 +40,7 @@
 
   onMount(async () => {
     await appState.hydrateConfig();
+    await appState.loadProjects();
 
     const [scheme, initialCwd, defaults] = await Promise.all([
       getCaelestiaScheme(),
@@ -83,6 +89,12 @@
     if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
       e.preventDefault();
       appState.toggleChatCollapsed();
+      return;
+    }
+
+    if (e.ctrlKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      appState.toggleProjectsDrawer();
       return;
     }
 
@@ -150,11 +162,39 @@
 <div class="relay-shell">
   <IconRail
     activeSection={appState.activeSection}
+    projectsOpen={appState.drawerOpen}
+    onToggleProjects={() => appState.toggleProjectsDrawer()}
     onSelect={(section) => {
       appState.activeSection = section;
       if (section === 'quotas') {
         void appState.refreshQuotas(true);
       }
+    }}
+  />
+
+  <ProjectsDrawer
+    open={appState.drawerOpen}
+    projects={appState.projects}
+    activeTabId={appState.activeTabId}
+    activeCwd={appState.activeTab?.cwd ?? appState.initialCwd}
+    onClose={() => (appState.drawerOpen = false)}
+    onNewChat={(cwd) => appState.createTab('empty', cwd)}
+    onCreateProject={(path) => {
+      void addPinnedProject({ name: path.split('/').filter(Boolean).at(-1) ?? 'Proyecto', path })
+        .then(() => appState.loadProjects())
+        .then(() => appState.createTab('empty', path));
+    }}
+    onOpenSession={(projectId, sessionId) => void appState.openSavedSession(projectId, sessionId)}
+    onRenameSession={(projectId, sessionId, title) => {
+      const openTab = appState.tabs.find((t) => t.id === sessionId);
+      if (openTab) openTab.title = title;
+      void renameRelaySession(projectId, sessionId, title).then(() => appState.loadProjects());
+    }}
+    onDeleteSession={(projectId, sessionId) => {
+      void deleteRelaySession(projectId, sessionId).then(() => appState.loadProjects());
+    }}
+    onRemoveProject={(projectId) => {
+      void removePinnedProject(projectId).then(() => appState.loadProjects());
     }}
   />
 

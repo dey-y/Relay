@@ -1,8 +1,6 @@
 <script lang="ts">
-  import { pickFolder } from '../lib/ipc';
   import { computeLayoutRects, type LayoutRect, type PanelDropZone } from '../lib/layout';
   import {
-    folderBasename,
     hasDualAgents,
     slotDisplayName,
     type AgentDefaults,
@@ -81,9 +79,6 @@
     onToggleChatSide,
     onToggleChatCollapsed,
     onSetChatWidth,
-    onSetTabCwd,
-    onAddTerminal,
-    onAddDual,
     onRemoveTerminal,
     onSelectSlot,
     onCycleSlot,
@@ -362,13 +357,6 @@
     draggedSlotId = null;
     dropPreview = null;
   }
-
-  async function handleChangeLauncherFolder() {
-    const picked = await pickFolder(tab.cwd);
-    if (picked) {
-      onSetTabCwd(picked);
-    }
-  }
 </script>
 
 <div
@@ -381,70 +369,11 @@
 >
   <div class="main-stage">
     {#if tab.terminals.length === 0}
-      <!-- Clean workspace launcher when tab starts empty -->
-      <section class="launcher" aria-label="Desplegar paneles en esta pestaña">
-        <div class="launcher-inner">
-          <div class="launcher-head">
-            <div class="folder-pill">
-              <span class="folder-glyph" aria-hidden="true"></span>
-              <span class="folder-name" title={tab.cwd}>{folderBasename(tab.cwd)}/</span>
-              <button
-                type="button"
-                class="change-folder-btn"
-                onclick={handleChangeLauncherFolder}
-                title={tab.cwd}
-              >
-                Cambiar carpeta
-              </button>
-            </div>
-            <h1>¿Qué quieres desplegar aquí?</h1>
-            <p>
-              Pulsa <code>Ctrl+N</code> o <strong>+ Panel</strong> en cualquier momento para acoplar más paneles; arrastra sus cabeceras para colocarlos debajo, arriba o a los lados.
-            </p>
-          </div>
-
-          <div class="launcher-grid">
-            <button type="button" class="launch-tile" onclick={() => onAddTerminal('agy')}>
-              <span class="tile-head">
-                <span class="tile-dot agy"></span>
-                <strong>Antigravity (agy)</strong>
-              </span>
-              <small>{agentDefaults.agy_model_label} · {agentDefaults.agy_effort}</small>
-            </button>
-
-            <button type="button" class="launch-tile" onclick={() => onAddTerminal('codex')}>
-              <span class="tile-head">
-                <span class="tile-dot codex"></span>
-                <strong>Codex (codex)</strong>
-              </span>
-              <small>{agentDefaults.codex_model} · {agentDefaults.codex_effort}</small>
-            </button>
-
-            <button type="button" class="launch-tile" onclick={() => onAddTerminal('fish')}>
-              <span class="tile-head">
-                <span class="tile-dot fish"></span>
-                <strong>Terminal (fish)</strong>
-              </span>
-              <small>Shell real transparente (acopla 2, 3 o más)</small>
-            </button>
-
-            <button type="button" class="launch-tile" onclick={onAddDual}>
-              <span class="tile-head">
-                <span class="tile-dot dual"></span>
-                <strong>Dual (agy + codex)</strong>
-              </span>
-              <small>Ambos agentes acoplados 50/50 + Director</small>
-            </button>
-          </div>
-
-          <div class="launcher-hints">
-            <span><code>Ctrl+N</code> acoplar panel</span>
-            <span><code>/</code> comandos en Chat</span>
-            <span><code>Alt+1..9</code> enfocar panel</span>
-            <span><code>Alt+Z</code> maximizar</span>
-            <span><code>Ctrl+B</code> plegar Chat</span>
-          </div>
-        </div>
+      <!-- Minimal Caelestia-tinted empty stage -->
+      <section class="empty-stage" aria-label="Espacio de trabajo vacío">
+        <p class="empty-hint">
+          <kbd>Ctrl + N</kbd> para empezar a crear
+        </p>
       </section>
     {:else}
       <!-- Arbitrary directional binary-split tiling stage (flat-keyed so PTYs never unmount on drag!) -->
@@ -615,153 +544,39 @@
     height: 100%;
   }
 
-  /* Empty workspace launcher */
-  .launcher {
+  /* Minimal Caelestia-tinted empty workspace stage */
+  .empty-stage {
     flex: 1;
     min-height: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 28px;
-    overflow-y: auto;
-    background: var(--bg);
+    padding: 24px;
+    background: var(--bg-terminal);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    user-select: none;
   }
 
-  .launcher-inner {
-    width: 100%;
-    max-width: 560px;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-  }
-
-  .launcher-head {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-
-  .folder-pill {
+  .empty-hint {
+    margin: 0;
     display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    align-self: flex-start;
-    padding: 3px 8px;
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    font-family: var(--font-mono);
-    font-size: 11.5px;
-    color: var(--text-secondary);
-    margin-bottom: 4px;
-  }
-
-  .folder-glyph {
-    color: var(--muted);
-  }
-
-  .change-folder-btn {
-    margin-left: 4px;
-    padding-left: 7px;
-    border-left: 1px solid var(--border);
-    font-family: var(--font-sans);
-    font-size: 11px;
-    color: var(--primary);
-  }
-
-  .change-folder-btn:hover {
-    text-decoration: underline;
-  }
-
-  .launcher-head h1 {
-    margin: 0;
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--text);
-  }
-
-  .launcher-head p {
-    margin: 0;
-    font-size: 12.5px;
-    color: var(--text-secondary);
-  }
-
-  .launcher-head code,
-  .launcher-hints code {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: var(--surface-hover);
-  }
-
-  .launcher-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-
-  .launch-tile {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    padding: 13px 14px;
-    border-radius: var(--radius-md);
-    border: 1px solid var(--border);
-    background: var(--surface);
-    text-align: left;
-    transition: border-color var(--transition-fast), background var(--transition-fast);
-  }
-
-  .launch-tile:hover {
-    border-color: var(--primary);
-    background: var(--surface-hover);
-  }
-
-  .tile-head {
-    display: flex;
     align-items: center;
     gap: 8px;
     font-size: 13px;
-    color: var(--text);
-  }
-
-  .launch-tile small {
-    font-size: 11.5px;
+    font-weight: 450;
+    letter-spacing: 0.01em;
     color: var(--text-secondary);
   }
 
-  .tile-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 999px;
-    flex-shrink: 0;
-  }
-
-  .tile-dot.agy {
-    background: var(--primary);
-  }
-
-  .tile-dot.codex {
-    background: var(--tertiary);
-  }
-
-  .tile-dot.fish {
-    background: var(--success);
-  }
-
-  .tile-dot.dual {
-    background: linear-gradient(135deg, var(--primary) 50%, var(--tertiary) 50%);
-  }
-
-  .launcher-hints {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    padding-top: 10px;
-    border-top: 1px solid var(--border);
-    font-size: 11.5px;
-    color: var(--muted);
+  .empty-hint kbd {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 2px 7px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: color-mix(in srgb, var(--surface) 72%, transparent);
+    color: var(--text);
   }
 
   /* Directional binary-split tiling stage */

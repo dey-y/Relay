@@ -8,11 +8,14 @@ import {
   getWorkspaceGitDiff,
   killPty,
   loadConfig,
+  loadRelaySession,
+  listRelayProjects,
   logSessionEvent,
   mcpPostMastermind,
   mcpResetTab,
   mcpSeedPlan,
   runAgentTurn,
+  saveRelaySession,
   saveConfig,
   sendPrompt,
 } from './ipc';
@@ -35,6 +38,8 @@ import {
   type RailSection,
   type ReasoningEffort,
   type RelayConfig,
+  type RelayProjectSummary,
+  type RelaySessionSnapshot,
   type SessionTokenTotals,
   type TabPreset,
   type TerminalSlot,
@@ -86,6 +91,11 @@ function nowTime(): string {
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function projectIdForPath(path: string): string {
+  const clean = path.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^[_\.]+|[_\.]+$/g, '');
+  return clean || 'proyecto';
 }
 
 function normalizeEffort(raw: string | undefined | null): ReasoningEffort {
@@ -176,8 +186,11 @@ export class RelayState {
   initialCwd = $state<string>('');
   tabs = $state<WorkspaceTab[]>([]);
   activeTabId = $state<string>('');
+  projects = $state<RelayProjectSummary[]>([]);
+  drawerOpen = $state<boolean>(true);
 
   private saveConfigTimer: ReturnType<typeof setTimeout> | null = null;
+  private sessionSaveTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private configHydrated = false;
   private lastQuotaFetchMs = 0;
 
@@ -416,6 +429,92 @@ export class RelayState {
     }
   }
 
+  async loadProjects(): Promise<void> {
+    try {
+      this.projects = await listRelayProjects();
+    } catch {
+      this.projects = [];
+    }
+  }
+
+  toggleProjectsDrawer(): void {
+    this.drawerOpen = !this.drawerOpen;
+  }
+
+  private snapshotTab(tab: WorkspaceTab): RelaySessionSnapshot {
+    const projectPath = tab.cwd;
+    return {
+      id: tab.id,
+      created_at: tab.createdAt,
+      project_id: tab.projectId || projectIdForPath(projectPath),
+      project_name: folderBasename(projectPath),
+      project_path: projectPath,
+      title: tab.title || 'Nueva conversación',
+      updated_at: Date.now(),
+      messages: tab.messages,
+      terminals: tab.terminals.map((slot) => ({
+        kind: slot.kind,
+        session_id: slot.sessionId,
+        model_id: slot.modelId,
+        model_label: slot.modelLabel,
+        effort: slot.effort,
+        cwd: slot.cwd,
+        display_cwd: slot.displayCwd,
+        turns: slot.turns,
+      })),
+      director: tab.director,
+    };
+  }
+
+  scheduleSessionSave(tabId: string): void {
+    const current = this.tabs.find((item) => item.id === tabId);
+    const hasUserContent = Boolean(current?.messages.some((message) => message.role === 'user'));
+    const hasAgentContent = Boolean(current?.terminals.some((slot) => slot.sessionId || slot.turns.length > 0));
+    if (!current || (!hasUserContent && !hasAgentContent)) return;
+    if (this.sessionSaveTimers.has(tabId)) clearTimeout(this.sessionSaveTimers.get(tabId));
+    this.sessionSaveTimers.set(tabId, setTimeout(() => {
+      this.sessionSaveTimers.delete(tabId);
+      const tab = this.tabs.find((item) => item.id === tabId);
+      if (!tab) return;
+      void saveRelaySession(this.snapshotTab(tab)).then(() => this.loadProjects()).catch(() => {});
+    }, 420));
+  }
+
+  async openSavedSession(projectId: string, sessionId: string): Promise<void> {
+    try {
+      const snapshot = await loadRelaySession(projectId, sessionId);
+      const tab = this.createTab('empty', snapshot.project_path);
+      tab.id = snapshot.id;
+      tab.createdAt = snapshot.created_at || Date.now();
+      tab.title = snapshot.title || 'Nueva conversación';
+      tab.projectId = snapshot.project_id || projectId;
+      tab.director = snapshot.director === 'codex' ? 'codex' : 'agy';
+      tab.messages = snapshot.messages ?? [];
+      tab.terminals = (snapshot.terminals ?? []).map((saved) => {
+        const slot = makeSlot(saved.kind, saved.cwd || snapshot.project_path, this.defaultPermission, this.agentDefaults);
+        slot.sessionId = saved.session_id;
+        slot.modelId = saved.model_id || slot.modelId;
+        slot.modelLabel = saved.model_label || slot.modelLabel;
+        slot.effort = saved.effort || slot.effort;
+        slot.cwd = saved.cwd || snapshot.project_path;
+        slot.displayCwd = saved.display_cwd || `${folderBasename(slot.cwd)}/`;
+        slot.turns = saved.turns ?? [];
+        return slot;
+      });
+      tab.layoutTree = null;
+      for (const slot of tab.terminals) tab.layoutTree = insertAuto(tab.layoutTree, slot.slotId, null);
+      tab.activeSlotId = tab.terminals[0]?.slotId ?? null;
+      tab.teamPhase = 'idle';
+      tab.collabMode = hasDualAgents(tab) ? 'manual' : 'manual';
+      this.activeTabId = tab.id;
+      this.activeSection = 'work';
+      this.drawerOpen = false;
+    } catch {
+      // The drawer remains usable if a stale session was removed externally.
+      await this.loadProjects();
+    }
+  }
+
   createTab(preset: TabPreset = 'empty', cwd?: string): WorkspaceTab {
     const resolvedCwd = (cwd && cwd.trim()) || this.activeTab?.cwd || this.initialCwd || '~';
     const permission = this.defaultPermission;
@@ -442,6 +541,9 @@ export class RelayState {
 
     const tab: WorkspaceTab = {
       id: makeId('tab'),
+      createdAt: Date.now(),
+      title: 'Nueva conversación',
+      projectId: projectIdForPath(resolvedCwd),
       cwd: resolvedCwd,
       director,
       permission,
@@ -494,6 +596,7 @@ export class RelayState {
     this.tabs.push(tab);
     this.activeTabId = tab.id;
     this.activeSection = 'work';
+    this.scheduleSessionSave(tab.id);
     return tab;
   }
 
@@ -1659,6 +1762,7 @@ export class RelayState {
 
       const currentTurn = slot.turns[slot.turns.length - 1];
       const label = slotDisplayName(tab, slot);
+      this.scheduleSessionSave(tab.id);
 
       switch (ev.kind) {
         case 'session':
@@ -1994,6 +2098,8 @@ export class RelayState {
     if (!text) return;
     const tab = this.tabs.find((t) => t.id === tabId);
     if (!tab) return;
+    if (tab.title === 'Nueva conversación') tab.title = text.slice(0, 72);
+    this.scheduleSessionSave(tab.id);
 
     // Intercept `/dual <objetivo>` or `/team <objetivo>` even in Manual mode
     const dualMatch = text.match(/^\/(dual|team)\b\s*(.*)$/is);
