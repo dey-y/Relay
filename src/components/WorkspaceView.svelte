@@ -535,38 +535,45 @@
     {/if}
   </div>
 
-  {#if !chatCollapsed}
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <div
-      class="resize-handle"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Ajustar ancho del Chat"
-      onmousedown={startResize}
-    ></div>
+  <div
+    class={['chat-drawer', chatSide, { collapsed: chatCollapsed, resizing }]}
+    style:width={chatCollapsed ? '0px' : `${chatWidth + 1}px`}
+    aria-hidden={chatCollapsed}
+    inert={chatCollapsed || undefined}
+  >
+    <div class={['chat-drawer-inner', chatSide]} style:width={`${chatWidth + 1}px`}>
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div
+        class="resize-handle"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Ajustar ancho del Chat"
+        onmousedown={startResize}
+      ></div>
 
-    <ChatPanel
-      {tab}
-      {targetSlot}
-      {agentDefaults}
-      {maxHops}
-      {chatView}
-      {chatSide}
-      {chatWidth}
-      onChangeView={onChangeChatView}
-      onToggleSide={onToggleChatSide}
-      onCollapse={onToggleChatCollapsed}
-      onCycleTarget={onCycleSlot}
-      {onSetPermission}
-      {onClearFinishedCommands}
-      {onSendPrompt}
-      {onApprovePlan}
-      {onAdjustPlan}
-      {onCancelPlan}
-      {onAnswerQuestion}
-      onHeaderDragStart={handleChatDragStart}
-    />
-  {/if}
+      <ChatPanel
+        {tab}
+        {targetSlot}
+        {agentDefaults}
+        {maxHops}
+        {chatView}
+        {chatSide}
+        {chatWidth}
+        onChangeView={onChangeChatView}
+        onToggleSide={onToggleChatSide}
+        onCollapse={onToggleChatCollapsed}
+        onCycleTarget={onCycleSlot}
+        {onSetPermission}
+        {onClearFinishedCommands}
+        {onSendPrompt}
+        {onApprovePlan}
+        {onAdjustPlan}
+        {onCancelPlan}
+        {onAnswerQuestion}
+        onHeaderDragStart={handleChatDragStart}
+      />
+    </div>
+  </div>
 
   {#if draggingChat && hoverDropSide && hoverDropSide !== chatSide}
     <div class={['chat-drop-zone', hoverDropSide]}>
@@ -776,7 +783,62 @@
     min-width: 0;
     min-height: 0;
     background: transparent;
-    transition: left 140ms ease, top 140ms ease, width 140ms ease, height 140ms ease;
+    animation: relay-item-in 170ms var(--ease-out) both;
+    transition:
+      left 210ms var(--ease-out),
+      top 210ms var(--ease-out),
+      width 210ms var(--ease-out),
+      height 210ms var(--ease-out);
+  }
+
+  .workspace.resizing .terminal-cell {
+    transition: none;
+  }
+
+  .chat-drawer {
+    flex-shrink: 0;
+    height: 100%;
+    overflow: hidden;
+    opacity: 1;
+    transition:
+      width var(--transition-panel),
+      opacity 180ms ease;
+    will-change: width, opacity;
+  }
+
+  .chat-drawer.resizing {
+    transition: none;
+  }
+
+  .chat-drawer.collapsed {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .chat-drawer-inner {
+    height: 100%;
+    display: flex;
+    flex-direction: row;
+    flex-shrink: 0;
+    transform: translateX(0);
+    transition: transform var(--transition-panel);
+    will-change: transform;
+  }
+
+  .chat-drawer-inner.left {
+    flex-direction: row-reverse;
+  }
+
+  .chat-drawer.collapsed.right .chat-drawer-inner {
+    transform: translateX(14px);
+  }
+
+  .chat-drawer.collapsed.left .chat-drawer-inner {
+    transform: translateX(-14px);
+  }
+
+  .chat-drawer.resizing .chat-drawer-inner {
+    transition: none;
   }
 
   .terminal-cell.border-right {

@@ -895,6 +895,7 @@
     z-index: 60;
     backdrop-filter: blur(18px);
     box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+    animation: relay-popover-in 145ms var(--ease-out) both;
   }
 
   .new-tab-popover {

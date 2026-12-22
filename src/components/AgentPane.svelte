@@ -664,6 +664,7 @@
     box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
     z-index: 60;
     display: flex;
+    animation: relay-popover-in 145ms var(--ease-out) both;
     flex-direction: column;
     gap: 8px;
   }
@@ -981,6 +982,7 @@
     gap: 10px;
     padding-bottom: 18px;
     border-bottom: 1px solid var(--border);
+    animation: relay-item-in 155ms var(--ease-out) both;
   }
 
   .turn:last-child {

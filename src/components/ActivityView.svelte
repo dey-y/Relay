@@ -419,6 +419,7 @@
     display: flex;
     flex-direction: column;
     gap: 22px;
+    animation: relay-view-in 185ms var(--ease-out) both;
   }
 
   .view-header {

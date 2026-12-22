@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { cubicOut } from 'svelte/easing';
+  import { fade, scale } from 'svelte/transition';
   import type { AgentKind } from '../lib/types';
 
   interface Props {
@@ -118,13 +120,19 @@
 <svelte:window onkeydown={handleKeydown} />
 
 {#if open}
-  <div class="modal-backdrop" role="presentation" onclick={onClose}>
+  <div
+    class="modal-backdrop"
+    role="presentation"
+    transition:fade={{ duration: 140 }}
+    onclick={onClose}
+  >
     <div
       class="modal-card"
       role="dialog"
       aria-modal="true"
       aria-label="Desplegar panel rápido"
       tabindex="-1"
+      transition:scale={{ start: 0.96, duration: 165, easing: cubicOut }}
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.stopPropagation()}
     >

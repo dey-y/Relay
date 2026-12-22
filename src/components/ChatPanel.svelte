@@ -1144,6 +1144,7 @@
     gap: 3px;
     padding-left: 8px;
     border-left: 2px solid var(--border-strong);
+    animation: relay-item-in 150ms var(--ease-out) both;
   }
 
   .msg.user {
@@ -1247,6 +1248,7 @@
     border-radius: var(--radius-sm);
     border: 1px solid var(--border-strong);
     background: var(--bg);
+    animation: relay-item-in 165ms var(--ease-out) both;
   }
 
   .plan-block {
@@ -1933,6 +1935,7 @@
     overflow-y: auto;
     background: var(--surface-elevated);
     border: 1px solid var(--border-strong);
+    animation: relay-popover-up 140ms var(--ease-out) both;
     border-radius: var(--radius-md);
     padding: 4px;
     display: flex;
@@ -2070,6 +2073,7 @@
     border-radius: var(--radius-md);
     padding: 5px;
     display: flex;
+    animation: relay-popover-up 145ms var(--ease-out) both;
     flex-direction: column;
     gap: 2px;
     z-index: 50;

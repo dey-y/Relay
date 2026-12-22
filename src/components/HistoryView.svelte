@@ -235,6 +235,7 @@
     display: flex;
     background: var(--bg);
     user-select: text;
+    animation: relay-view-in 185ms var(--ease-out) both;
   }
 
   .history-sidebar {

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { cubicOut } from 'svelte/easing';
+  import { fade, scale } from 'svelte/transition';
   import { inspectWorktreeDiffs } from '../lib/ipc';
   import type { WorktreeComparison, WorktreeSession } from '../lib/types';
 
@@ -99,13 +101,19 @@
 
 {#if open && session}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <div class="wt-backdrop" role="presentation" onclick={onClose}>
+  <div
+    class="wt-backdrop"
+    role="presentation"
+    transition:fade={{ duration: 145 }}
+    onclick={onClose}
+  >
     <div
       class="wt-modal"
       role="dialog"
       aria-modal="true"
       aria-label="Modo Aislado — Comparativa git worktree"
       tabindex="-1"
+      transition:scale={{ start: 0.96, duration: 175, easing: cubicOut }}
       onclick={(e) => e.stopPropagation()}
     >
       <header class="wt-head">
