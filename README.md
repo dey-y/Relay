@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="src-tauri/icons/icon.svg" alt="Relay logo" width="88" height="88" />
+  <img src="src-tauri/icons/banner.png" alt="Relay" width="100%" />
 </p>
 
 <h1 align="center">Relay</h1>

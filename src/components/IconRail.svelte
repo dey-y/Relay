@@ -19,8 +19,25 @@
 <aside class="rail" aria-label="Navegación principal">
   <div class="brand" data-tauri-drag-region title="Relay v0.4">
     <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
-      <circle cx="9.2" cy="12" r="5.2" fill="none" stroke="currentColor" stroke-width="1.9" />
-      <circle cx="14.8" cy="12" r="5.2" fill="none" stroke="var(--tertiary)" stroke-width="1.9" />
+      <path
+        d="M12 10.6 L12 12.7 M12 12.7 L7.6 16.4 M12 12.7 L16.4 16.4"
+        fill="none"
+        stroke="var(--muted)"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+      <rect
+        x="9.3"
+        y="3.3"
+        width="5.4"
+        height="5.4"
+        rx="1.3"
+        transform="rotate(45 12 6)"
+        fill="var(--text)"
+      />
+      <rect x="4" y="14.5" width="6" height="6" rx="1.6" fill="currentColor" />
+      <rect x="14" y="14.5" width="6" height="6" rx="1.6" fill="var(--tertiary)" />
     </svg>
   </div>
 

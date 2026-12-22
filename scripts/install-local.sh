@@ -5,9 +5,10 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN_STORE="$HOME/.local/share/relay/bin"
 WRAPPER_BIN="$HOME/.local/bin/relay"
 APPS_DIR="$HOME/.local/share/applications"
-ICON_SCALABLE_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
 ICON_512_DIR="$HOME/.local/share/icons/hicolor/512x512/apps"
+ICON_256_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
 ICON_128_DIR="$HOME/.local/share/icons/hicolor/128x128/apps"
+ICON_32_DIR="$HOME/.local/share/icons/hicolor/32x32/apps"
 
 echo "[1/4] Compilando Relay en modo release (Tauri v2 + Svelte 5)..."
 cd "$REPO_DIR"
@@ -15,7 +16,7 @@ nix develop -c cargo tauri build --no-bundle
 
 echo "[2/4] Instalando binario release en $BIN_STORE/relay..."
 mkdir -p "$BIN_STORE" "$HOME/.local/bin" "$APPS_DIR" \
-  "$ICON_SCALABLE_DIR" "$ICON_512_DIR" "$ICON_128_DIR"
+  "$ICON_512_DIR" "$ICON_256_DIR" "$ICON_128_DIR" "$ICON_32_DIR"
 cp -f "$REPO_DIR/src-tauri/target/release/relay" "$BIN_STORE/relay"
 chmod +x "$BIN_STORE/relay"
 
@@ -34,9 +35,11 @@ EOF
 chmod +x "$WRAPPER_BIN"
 
 echo "[4/4] Instalando iconos y entrada de escritorio (Win+R / Caelestia)..."
-cp -f "$REPO_DIR/src-tauri/icons/icon.svg" "$ICON_SCALABLE_DIR/relay.svg"
+rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/relay.svg"
 cp -f "$REPO_DIR/src-tauri/icons/icon.png" "$ICON_512_DIR/relay.png"
+cp -f "$REPO_DIR/src-tauri/icons/128x128@2x.png" "$ICON_256_DIR/relay.png"
 cp -f "$REPO_DIR/src-tauri/icons/128x128.png" "$ICON_128_DIR/relay.png"
+cp -f "$REPO_DIR/src-tauri/icons/32x32.png" "$ICON_32_DIR/relay.png"
 
 cat > "$APPS_DIR/relay.desktop" <<EOF
 [Desktop Entry]
