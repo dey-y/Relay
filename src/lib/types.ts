@@ -36,6 +36,42 @@ export type DualRunState = 'idle' | 'running' | 'paused';
 
 export type CollaborationMode = 'manual' | 'team';
 
+export interface GitDiffSummary {
+  is_git_repo: boolean;
+  repo_root: string | null;
+  branch: string | null;
+  status_short: string;
+  diff_stat: string;
+  diff_patch: string;
+  truncated: boolean;
+}
+
+export interface WorktreeSession {
+  tab_id: string;
+  repo_root: string;
+  base_branch: string;
+  agy_path: string;
+  agy_branch: string;
+  codex_path: string;
+  codex_branch: string;
+}
+
+export interface WorktreeAgentDiff {
+  agent: string;
+  branch: string;
+  path: string;
+  changed_files: string[];
+  diff_stat: string;
+  diff_patch: string;
+  truncated: boolean;
+}
+
+export interface WorktreeComparison {
+  base_branch: string;
+  agy: WorktreeAgentDiff;
+  codex: WorktreeAgentDiff;
+}
+
 export type TeamPhase =
   | 'idle'
   | 'planning'
@@ -426,6 +462,8 @@ export interface WorkspaceTab {
   collabMode: CollaborationMode;
   teamPhase: TeamPhase;
   dualRunState: DualRunState;
+  worktreeSession: WorktreeSession | null;
+  worktreeBusy: boolean;
   maximizedSlotId: string | null;
   activeSlotId: string | null;
   layoutTree: LayoutNode | null;

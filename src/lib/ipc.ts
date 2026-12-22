@@ -11,6 +11,7 @@ import type {
   BusMessage,
   CaelestiaScheme,
   CompletionResponse,
+  GitDiffSummary,
   LiveCommandPayload,
   LoadedConfig,
   McpBusEvent,
@@ -20,6 +21,8 @@ import type {
   RelayConfig,
   SessionSummary,
   SpawnedPty,
+  WorktreeComparison,
+  WorktreeSession,
 } from './types';
 
 export function isTauriRuntime(): boolean {
@@ -288,6 +291,46 @@ export async function getActivityHeatmap(weeks = 26): Promise<ActivityHeatmapDat
     };
   }
   return invoke<ActivityHeatmapData>('get_activity_heatmap', { weeks });
+}
+
+export async function getWorkspaceGitDiff(cwd: string): Promise<GitDiffSummary> {
+  if (!isTauriRuntime()) {
+    return {
+      is_git_repo: false,
+      repo_root: null,
+      branch: null,
+      status_short: '',
+      diff_stat: '',
+      diff_patch: '',
+      truncated: false,
+    };
+  }
+  return invoke<GitDiffSummary>('get_workspace_git_diff', { cwd });
+}
+
+export async function createIsolatedWorktrees(
+  repoCwd: string,
+  tabId: string,
+): Promise<WorktreeSession> {
+  return invoke<WorktreeSession>('create_isolated_worktrees', { repoCwd, tabId });
+}
+
+export async function inspectWorktreeDiffs(
+  session: WorktreeSession,
+): Promise<WorktreeComparison> {
+  return invoke<WorktreeComparison>('inspect_worktree_diffs', { session });
+}
+
+export async function applyWorktreeAgent(
+  session: WorktreeSession,
+  winner: 'agy' | 'codex',
+): Promise<string> {
+  return invoke<string>('apply_worktree_agent', { session, winner });
+}
+
+export async function cleanupWorktrees(session: WorktreeSession): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke('cleanup_worktrees', { session });
 }
 
 export async function cancelAgentTurn(slotId: string): Promise<void> {

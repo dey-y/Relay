@@ -24,6 +24,7 @@
     onAddPanelToActiveTab: (kind: AgentKind) => void;
     onSetCollabMode: (tabId: string, mode: CollaborationMode) => void;
     onSetDirector: (tabId: string, director: 'agy' | 'codex') => void;
+    onToggleWorktree: (tabId: string) => void;
     onTogglePause: (tabId: string) => void;
     onToggleChat: () => void;
     onOpenSection: (section: RailSection) => void;
@@ -42,6 +43,7 @@
     onAddPanelToActiveTab,
     onSetCollabMode,
     onSetDirector,
+    onToggleWorktree,
     onTogglePause,
     onToggleChat,
     onOpenSection,
@@ -49,10 +51,18 @@
 
   let newMenuOpen = $state(false);
   let addPanelMenuOpen = $state(false);
-  let directorMenuOpen = $state(false);
   let customCwd = $state('');
 
   let activeIsDual = $derived(hasDualAgents(activeTab));
+  let activeDirectorHasWork = $derived.by(() => {
+    if (!activeTab) return false;
+    const dirSlot = activeTab.terminals.find((s) => s.kind === activeTab.director);
+    return (
+      Boolean(dirSlot && dirSlot.turns.length > 0) ||
+      activeTab.tasks.length > 0 ||
+      activeTab.contracts.length > 0
+    );
+  });
   let agy5h = $derived(quotas?.agy.min_5h_percent ?? null);
   let codex5h = $derived(quotas?.codex.min_5h_percent ?? null);
   let quotaTooltip = $derived.by(() => {
@@ -72,7 +82,6 @@
   });
 
   function openNewTabMenu() {
-    directorMenuOpen = false;
     addPanelMenuOpen = false;
     newMenuOpen = !newMenuOpen;
     if (newMenuOpen) {
@@ -97,7 +106,6 @@
     if (!target?.closest('.menu-anchor')) {
       newMenuOpen = false;
       addPanelMenuOpen = false;
-      directorMenuOpen = false;
     }
   }
 
@@ -105,7 +113,6 @@
     if (e.key === 'Escape') {
       newMenuOpen = false;
       addPanelMenuOpen = false;
-      directorMenuOpen = false;
     }
   }
 
@@ -248,7 +255,6 @@
           onclick={(e) => {
             e.stopPropagation();
             newMenuOpen = false;
-            directorMenuOpen = false;
             addPanelMenuOpen = !addPanelMenuOpen;
           }}
         >
@@ -316,52 +322,41 @@
         </button>
       </div>
 
-      <div class="menu-anchor">
-        <button
-          type="button"
-          class="director-pill"
-          title="Cambiar Director de la pestaña Dual"
-          aria-expanded={directorMenuOpen}
-          onclick={(e) => {
-            e.stopPropagation();
-            newMenuOpen = false;
-            addPanelMenuOpen = false;
-            directorMenuOpen = !directorMenuOpen;
-          }}
-        >
-          <span class={['star', activeTab.director]}>★</span>
-          <span class="dir-prefix">Dir:</span>
-          <span class="dir-name">{activeTab.director}</span>
-          <span class="caret">▾</span>
-        </button>
+      <button
+        type="button"
+        class={['worktree-pill', { active: Boolean(activeTab.worktreeSession) }]}
+        disabled={activeTab.worktreeBusy}
+        title={activeTab.worktreeSession
+          ? `Modo Aislado activo (${activeTab.worktreeSession.agy_branch} / ${activeTab.worktreeSession.codex_branch}) — clic para ver diffs y aplicar/descartar`
+          : 'Activar Modo Aislado con git worktree (una rama temporal por agente)'}
+        onclick={() => onToggleWorktree(activeTab.id)}
+      >
+        <span class="wt-glyph" aria-hidden="true">⎇</span>
+        <span>
+          {#if activeTab.worktreeBusy}
+            Worktree…
+          {:else if activeTab.worktreeSession}
+            Aislado · Diffs
+          {:else}
+            Aislado
+          {/if}
+        </span>
+      </button>
 
-        {#if directorMenuOpen}
-          <div class="popover director-popover" role="menu">
-            <button
-              type="button"
-              class={['menu-item compact', { selected: activeTab.director === 'agy' }]}
-              onclick={() => {
-                onSetDirector(activeTab.id, 'agy');
-                directorMenuOpen = false;
-              }}
-            >
-              <span class="tab-dot agy"></span>
-              <span>agy (Antigravity)</span>
-            </button>
-            <button
-              type="button"
-              class={['menu-item compact', { selected: activeTab.director === 'codex' }]}
-              onclick={() => {
-                onSetDirector(activeTab.id, 'codex');
-                directorMenuOpen = false;
-              }}
-            >
-              <span class="tab-dot codex"></span>
-              <span>codex (OpenAI)</span>
-            </button>
-          </div>
-        {/if}
-      </div>
+      <button
+        type="button"
+        class="director-pill"
+        title={activeDirectorHasWork
+          ? `Líder actual: ${activeTab.director} — clic para pasar el relevo con contexto a ${activeTab.director === 'agy' ? 'codex' : 'agy'}`
+          : `Líder actual: ${activeTab.director} — clic para que lidere ${activeTab.director === 'agy' ? 'codex' : 'agy'}`}
+        onclick={() => onSetDirector(activeTab.id, activeTab.director === 'agy' ? 'codex' : 'agy')}
+      >
+        <span class="caret" aria-hidden="true">⇄</span>
+        <span class="dir-action">Relevar</span>
+        <span class="caret" aria-hidden="true">→</span>
+        <span class={['tab-dot', activeTab.director === 'agy' ? 'codex' : 'agy']}></span>
+        <span class="dir-name">{activeTab.director === 'agy' ? 'codex' : 'agy'}</span>
+      </button>
     {/if}
 
     <button
@@ -622,6 +617,44 @@
     color: var(--on-primary);
   }
 
+  .worktree-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 25px;
+    padding: 0 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
+    transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+  }
+
+  .worktree-pill:hover:not(:disabled) {
+    background: var(--surface-hover);
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .worktree-pill.active {
+    background: var(--primary-soft);
+    border-color: var(--primary);
+    color: var(--primary);
+    font-weight: 600;
+  }
+
+  .worktree-pill:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .wt-glyph {
+    font-size: 12px;
+    line-height: 1;
+  }
+
   .director-pill {
     display: inline-flex;
     align-items: center;
@@ -669,15 +702,12 @@
     border-color: var(--border-strong);
   }
 
-  .star.agy {
-    color: var(--primary);
+  .dir-action {
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 500;
   }
 
-  .star.codex {
-    color: var(--tertiary);
-  }
-
-  .dir-prefix,
   .caret {
     color: var(--muted);
   }

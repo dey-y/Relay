@@ -581,7 +581,8 @@
   .pane-left {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
+    flex: 1 1 auto;
     min-width: 0;
   }
 
@@ -589,6 +590,7 @@
     position: relative;
     display: inline-flex;
     align-items: center;
+    flex: 0 1 auto;
     min-width: 0;
   }
 
@@ -603,7 +605,9 @@
     background: var(--bg);
     font-size: 11px;
     color: var(--text-secondary);
-    max-width: 210px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
     transition: border-color var(--transition-fast), color var(--transition-fast);
   }
 
@@ -614,6 +618,7 @@
   }
 
   .model-name {
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;

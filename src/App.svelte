@@ -8,6 +8,7 @@
   import SettingsView from './components/SettingsView.svelte';
   import TopBar from './components/TopBar.svelte';
   import WorkspaceView from './components/WorkspaceView.svelte';
+  import WorktreeModal from './components/WorktreeModal.svelte';
   import {
     getAgentDefaults,
     getCaelestiaScheme,
@@ -24,6 +25,11 @@
 
   const appState = new RelayState();
   let quickPanelOpen = $state(false);
+  let worktreeModalTabId = $state<string | null>(null);
+
+  let worktreeModalTab = $derived(
+    worktreeModalTabId ? appState.tabs.find((t) => t.id === worktreeModalTabId) ?? null : null,
+  );
 
   let unlisteners: (() => void)[] = [];
 
@@ -174,6 +180,15 @@
       }}
       onSetCollabMode={(tabId, mode) => appState.setTabCollabMode(tabId, mode)}
       onSetDirector={(tabId, dir) => appState.setTabDirector(tabId, dir)}
+      onToggleWorktree={(tabId) => {
+        const t = appState.tabs.find((x) => x.id === tabId);
+        if (!t) return;
+        if (t.worktreeSession) {
+          worktreeModalTabId = tabId;
+        } else {
+          void appState.enableIsolatedWorktrees(tabId);
+        }
+      }}
       onTogglePause={(tabId) => appState.togglePauseDual(tabId)}
       onToggleChat={() => appState.toggleChatCollapsed()}
       onOpenSection={(section) => {
@@ -298,6 +313,23 @@
     }
   }}
   onNewTab={() => appState.createTab('empty')}
+/>
+
+<WorktreeModal
+  open={Boolean(worktreeModalTab?.worktreeSession)}
+  session={worktreeModalTab?.worktreeSession ?? null}
+  busy={worktreeModalTab?.worktreeBusy ?? false}
+  onClose={() => (worktreeModalTabId = null)}
+  onApply={async (winner) => {
+    if (worktreeModalTab) {
+      await appState.applyIsolatedWorktree(worktreeModalTab.id, winner);
+    }
+  }}
+  onDiscard={async () => {
+    if (worktreeModalTab) {
+      await appState.discardIsolatedWorktrees(worktreeModalTab.id);
+    }
+  }}
 />
 
 <style>

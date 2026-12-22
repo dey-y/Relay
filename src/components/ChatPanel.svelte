@@ -261,6 +261,7 @@
     const prefix = trimmedStart.toLowerCase();
     const baseCommands: CompletionItem[] = [
       { value: '/dual', description: 'Equipo · Lanzar tarea colaborativa con Plan obligatorio' },
+      { value: '/handover', description: 'Relevo · Pasar liderazgo y contexto al otro agente' },
       { value: '/model', description: 'Cambiar modelo activo (p. ej. /model gemini)' },
       { value: '/effort', description: 'Cambiar esfuerzo: low | medium | high | xhigh' },
       { value: '/mode', description: 'Cambiar permisos: plan | ask | auto-edit | autonomous' },

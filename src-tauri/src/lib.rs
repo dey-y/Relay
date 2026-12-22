@@ -8,6 +8,7 @@ mod history;
 mod mcp;
 mod pty;
 mod quotas;
+mod worktree;
 
 use activity::ActivityHeatmapData;
 use adapters::{AgentKind, PermissionMode};
@@ -19,6 +20,7 @@ use history::{SessionLogger, SessionSummary};
 use mcp::{BusMessage, McpBroker, PlanProposal};
 use pty::{PtyManager, SpawnedPty};
 use quotas::QuotasSnapshot;
+use worktree::{GitDiffSummary, WorktreeComparison, WorktreeSession};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use tauri::{AppHandle, Manager, RunEvent, State};
@@ -219,6 +221,46 @@ async fn get_activity_heatmap(weeks: Option<u32>) -> Result<ActivityHeatmapData,
         .map_err(|e| format!("Error leyendo actividad: {e}"))
 }
 
+#[tauri::command]
+async fn get_workspace_git_diff(cwd: String) -> Result<GitDiffSummary, String> {
+    tauri::async_runtime::spawn_blocking(move || worktree::get_workspace_git_diff(&cwd))
+        .await
+        .map_err(|e| format!("Error leyendo git diff: {e}"))
+}
+
+#[tauri::command]
+async fn create_isolated_worktrees(
+    repo_cwd: String,
+    tab_id: String,
+) -> Result<WorktreeSession, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        worktree::create_isolated_worktrees(&repo_cwd, &tab_id)
+    })
+    .await
+    .map_err(|e| format!("Error creando worktrees: {e}"))?
+}
+
+#[tauri::command]
+async fn inspect_worktree_diffs(session: WorktreeSession) -> Result<WorktreeComparison, String> {
+    tauri::async_runtime::spawn_blocking(move || worktree::inspect_worktree_diffs(&session))
+        .await
+        .map_err(|e| format!("Error inspeccionando diffs de worktrees: {e}"))?
+}
+
+#[tauri::command]
+async fn apply_worktree_agent(session: WorktreeSession, winner: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || worktree::apply_worktree_agent(&session, &winner))
+        .await
+        .map_err(|e| format!("Error aplicando worktree: {e}"))?
+}
+
+#[tauri::command]
+async fn cleanup_worktrees(session: WorktreeSession) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || worktree::cleanup_worktrees(&session))
+        .await
+        .map_err(|e| format!("Error limpiando worktrees: {e}"))?
+}
+
 fn resolve_initial_cwd() -> String {
     let from_arg = std::env::args()
         .skip(1)
@@ -294,7 +336,12 @@ pub fn run() {
             load_config,
             save_config,
             get_quotas_snapshot,
-            get_activity_heatmap
+            get_activity_heatmap,
+            get_workspace_git_diff,
+            create_isolated_worktrees,
+            inspect_worktree_diffs,
+            apply_worktree_agent,
+            cleanup_worktrees
         ])
         .build(tauri::generate_context!())
         .expect("error al inicializar Relay");

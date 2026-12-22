@@ -1,7 +1,11 @@
 import { applyCaelestiaTheme, FALLBACK_SCHEME } from './caelestia';
 import {
+  applyWorktreeAgent,
   cancelAgentTurn,
+  cleanupWorktrees,
+  createIsolatedWorktrees,
   getQuotasSnapshot,
+  getWorkspaceGitDiff,
   killPty,
   loadConfig,
   logSessionEvent,
@@ -444,6 +448,8 @@ export class RelayState {
       collabMode: 'manual',
       teamPhase: 'idle',
       dualRunState: 'idle',
+      worktreeSession: null,
+      worktreeBusy: false,
       maximizedSlotId: null,
       activeSlotId: terminals[0]?.slotId ?? null,
       layoutTree,
@@ -714,6 +720,9 @@ export class RelayState {
     const [removed] = this.tabs.splice(idx, 1);
 
     await mcpResetTab(tabId).catch(() => {});
+    if (removed.worktreeSession) {
+      await cleanupWorktrees(removed.worktreeSession).catch(() => {});
+    }
 
     for (const slot of removed.terminals) {
       if (slot.kind === 'fish' && slot.ptyId) {
@@ -732,6 +741,18 @@ export class RelayState {
   setTabDirector(tabId: string, director: 'agy' | 'codex'): void {
     const tab = this.tabs.find((t) => t.id === tabId);
     if (!tab || !hasDualAgents(tab) || tab.director === director) return;
+
+    const outgoingSlot = tab.terminals.find((s) => s.kind === tab.director);
+    const hasWorkToHandOver =
+      Boolean(outgoingSlot && outgoingSlot.turns.length > 0) ||
+      tab.tasks.length > 0 ||
+      tab.contracts.length > 0;
+
+    if (hasWorkToHandOver) {
+      void this.triggerHandover(tabId);
+      return;
+    }
+
     tab.director = director;
     tab.activity.push({
       id: makeId('act'),
@@ -976,6 +997,209 @@ export class RelayState {
         tab.liveCommands.length = 24;
       }
       return;
+    }
+  }
+
+  // ===== Phase 4: Smart Handover (Relevo) & Isolated Worktrees =====
+
+  async triggerHandover(tabId: string, customNote = ''): Promise<void> {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab) return;
+
+    if (!hasDualAgents(tab)) {
+      this.addDualToTab(tabId);
+    }
+
+    const fromKind = tab.director;
+    const toKind: 'agy' | 'codex' = fromKind === 'agy' ? 'codex' : 'agy';
+    const fromSlot = tab.terminals.find((s) => s.kind === fromKind);
+    const toSlot = tab.terminals.find((s) => s.kind === toKind);
+    if (!fromSlot || !toSlot) return;
+
+    // Cancel any running turn on the departing agent so they don't collide
+    if (fromSlot.isBusy) {
+      await this.cancelSlotTurn(tab.id, fromSlot.slotId);
+    }
+
+    const diff = await getWorkspaceGitDiff(fromSlot.cwd).catch(() => null);
+    const recentTurns = fromSlot.turns.slice(-4).map((t, i) => {
+      const resp = t.responseText.trim().slice(0, 700);
+      return `Turno ${i + 1} — Prompt: ${t.prompt.slice(0, 260)}\nResumen: ${resp || '(sin texto)'}`;
+    });
+
+    const pendingTasks = tab.tasks
+      .filter((t) => t.status !== 'done')
+      .map((t) => `- ${t.id} [${t.status}] (${t.owner}): ${t.title}${t.summary ? ` — ${t.summary}` : ''}`);
+
+    const contractsText = tab.contracts
+      .slice(-4)
+      .map((c) => `- ${c.name} (${c.author}): ${c.spec.slice(0, 400)}`);
+
+    const handoverBrief = [
+      `RELEVO (HANDOVER): ahora asumes el liderazgo como Director (${toKind} ★) tomando el relevo de ${fromKind}.`,
+      `Workspace: ${toSlot.cwd}`,
+      customNote.trim() ? `Instrucción directa de la Mente Maestra: ${customNote.trim()}` : '',
+      '',
+      recentTurns.length > 0
+        ? `Contexto de los últimos turnos de ${fromKind}:\n${recentTurns.join('\n\n')}`
+        : `(${fromKind} aún no tenía turnos registrados en este panel.)`,
+      '',
+      diff && diff.is_git_repo && (diff.status_short || diff.diff_stat)
+        ? `Estado actual del repo (${diff.branch ?? 'HEAD'}):\n${diff.status_short}\n${diff.diff_stat}`
+        : '',
+      pendingTasks.length > 0 ? `Subtareas pendientes:\n${pendingTasks.join('\n')}` : '',
+      contractsText.length > 0 ? `Contratos publicados:\n${contractsText.join('\n')}` : '',
+      '',
+      'Confirma en pocas líneas que has asumido el relevo, indica el estado exacto encontrado y propón o ejecuta el siguiente paso concreto.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    tab.director = toKind;
+    tab.activeSlotId = toSlot.slotId;
+    tab.collabMode = 'team';
+    tab.teamPhase = 'executing';
+    tab.dualRunState = 'running';
+
+    tab.messages.push({
+      id: makeId('msg'),
+      ts: nowTime(),
+      role: 'system',
+      target: `Relevo ${fromKind} → ${toKind} ★`,
+      text: `Contexto empaquetado (${recentTurns.length} turnos recientes${diff?.status_short ? ' + estado Git' : ''}). ${toKind} asume como Director.`,
+    });
+
+    void logSessionEvent({
+      tabId: tab.id,
+      workspace: tab.cwd,
+      kind: 'handover',
+      actor: 'mastermind',
+      summary: `Relevo ${fromKind} → ${toKind}${customNote.trim() ? `: ${customNote.trim()}` : ''}`,
+    });
+
+    await this.dispatchToAgentSlot(
+      tab,
+      toSlot,
+      handoverBrief,
+      tab.permission,
+      false,
+      customNote.trim() ? `Relevo desde ${fromKind}: ${customNote.trim()}` : `Relevo desde ${fromKind}`,
+    );
+  }
+
+  async enableIsolatedWorktrees(tabId: string): Promise<boolean> {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab || tab.worktreeBusy) return false;
+
+    if (!hasDualAgents(tab)) {
+      this.addDualToTab(tabId);
+    }
+
+    tab.worktreeBusy = true;
+    try {
+      const session = await createIsolatedWorktrees(tab.cwd, tab.id);
+      tab.worktreeSession = session;
+
+      for (const slot of tab.terminals) {
+        if (slot.kind === 'agy') {
+          slot.cwd = session.agy_path;
+          slot.displayCwd = `wt:agy (${session.agy_branch})`;
+          slot.sessionId = null;
+        } else if (slot.kind === 'codex') {
+          slot.cwd = session.codex_path;
+          slot.displayCwd = `wt:codex (${session.codex_branch})`;
+          slot.sessionId = null;
+        }
+      }
+
+      tab.messages.push({
+        id: makeId('msg'),
+        ts: nowTime(),
+        role: 'system',
+        target: 'Modo Aislado (git worktree)',
+        text: `Worktrees aislados creados desde ${session.base_branch}:\n• agy → ${session.agy_branch}\n• codex → ${session.codex_branch}\nCada agente trabaja ahora en su copia independiente sin riesgo de colisiones. Pulsa "Aislado · Diffs" arriba para comparar y aplicar cambios.`,
+      });
+      tab.activity.push({
+        id: makeId('act'),
+        ts: nowTime(),
+        agent: 'relay',
+        cwd: `${folderBasename(tab.cwd)}/`,
+        summary: `Modo Aislado activado (${session.agy_branch} / ${session.codex_branch})`,
+        kind: 'control',
+      });
+      return true;
+    } catch (err) {
+      tab.messages.push({
+        id: makeId('msg'),
+        ts: nowTime(),
+        role: 'system',
+        target: 'Modo Aislado',
+        text: `No se pudo activar Modo Aislado: ${String(err)}`,
+      });
+      return false;
+    } finally {
+      tab.worktreeBusy = false;
+    }
+  }
+
+  private restoreSlotsFromWorktree(tab: WorkspaceTab): void {
+    const baseDisplay = `${folderBasename(tab.cwd)}/`;
+    for (const slot of tab.terminals) {
+      if (slot.kind === 'agy' || slot.kind === 'codex') {
+        slot.cwd = tab.cwd;
+        slot.displayCwd = baseDisplay;
+        slot.sessionId = null;
+      }
+    }
+    tab.worktreeSession = null;
+  }
+
+  async applyIsolatedWorktree(tabId: string, winner: 'agy' | 'codex'): Promise<string> {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab?.worktreeSession) {
+      throw new Error('No hay una sesión de worktrees activa en esta pestaña.');
+    }
+    tab.worktreeBusy = true;
+    try {
+      const msg = await applyWorktreeAgent(tab.worktreeSession, winner);
+      this.restoreSlotsFromWorktree(tab);
+      tab.messages.push({
+        id: makeId('msg'),
+        ts: nowTime(),
+        role: 'system',
+        target: 'Modo Aislado',
+        text: msg,
+      });
+      tab.activity.push({
+        id: makeId('act'),
+        ts: nowTime(),
+        agent: winner,
+        cwd: `${folderBasename(tab.cwd)}/`,
+        summary: `Cambios aislados de ${winner} aplicados a la rama principal`,
+        kind: 'control',
+      });
+      return msg;
+    } finally {
+      tab.worktreeBusy = false;
+    }
+  }
+
+  async discardIsolatedWorktrees(tabId: string): Promise<void> {
+    const tab = this.tabs.find((t) => t.id === tabId);
+    if (!tab?.worktreeSession) return;
+    tab.worktreeBusy = true;
+    try {
+      await cleanupWorktrees(tab.worktreeSession);
+      this.restoreSlotsFromWorktree(tab);
+      tab.messages.push({
+        id: makeId('msg'),
+        ts: nowTime(),
+        role: 'system',
+        target: 'Modo Aislado',
+        text: 'Worktrees y ramas temporales descartados. Ambos agentes vuelven a la carpeta principal.',
+      });
+    } finally {
+      tab.worktreeBusy = false;
     }
   }
 
@@ -1967,6 +2191,11 @@ export class RelayState {
     if (cmd === '/usage') {
       this.activeSection = 'quotas';
       void this.refreshQuotas();
+      return true;
+    }
+
+    if (cmd === '/handover' || cmd === '/relevo') {
+      await this.triggerHandover(tab.id, arg);
       return true;
     }
 
