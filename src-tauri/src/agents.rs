@@ -301,6 +301,7 @@ impl AgentRunner {
         effort: Option<String>,
         mcp_url: Option<String>,
         prompt: String,
+        images: Vec<String>,
     ) -> Result<(), String> {
         if kind == AgentKind::Fish {
             return Err("Las terminales fish usan PTY directo, no AgentRunner".to_string());
@@ -319,6 +320,7 @@ impl AgentRunner {
             effort.as_deref(),
             mcp_url.as_deref(),
             &prompt,
+            &images,
         );
 
         let mut child = cmd
@@ -608,7 +610,14 @@ fn build_structured_command(
     effort: Option<&str>,
     mcp_url: Option<&str>,
     prompt: &str,
+    images: &[String],
 ) -> (Command, Option<String>) {
+    let valid_images: Vec<&str> = images
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+
     match kind {
         AgentKind::Agy => {
             let mut cmd = Command::new("agy");
@@ -616,6 +625,17 @@ fn build_structured_command(
             if has_mcp {
                 // Boot embedded language server so agy immediately reads relay_bus from ~/.gemini/config/mcp_config.json
                 cmd.arg("--no-server");
+            }
+            if !valid_images.is_empty() {
+                let mut added_dirs = std::collections::HashSet::new();
+                for img in &valid_images {
+                    if let Some(parent) = std::path::Path::new(img).parent() {
+                        let parent_str = parent.to_string_lossy().into_owned();
+                        if added_dirs.insert(parent_str.clone()) {
+                            cmd.args(["--add-dir", &parent_str]);
+                        }
+                    }
+                }
             }
             match permission {
                 PermissionMode::Plan => {
@@ -649,8 +669,25 @@ fn build_structured_command(
             if let Some(id) = session_id {
                 cmd.args(["--conversation", id]);
             }
+            let effective_prompt = if valid_images.is_empty() {
+                prompt.to_string()
+            } else {
+                let list = valid_images
+                    .iter()
+                    .map(|p| format!("- {p}"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let base = if prompt.trim().is_empty() {
+                    "Analiza las imágenes adjuntas."
+                } else {
+                    prompt
+                };
+                format!(
+                    "{base}\n\n[Imágenes adjuntas por el usuario — inspecciónalas con `read_file` antes de responder]:\n{list}"
+                )
+            };
             cmd.args(["--output-format", "stream-json"]);
-            cmd.arg(format!("--print={prompt}"));
+            cmd.arg(format!("--print={effective_prompt}"));
             cmd.current_dir(dir);
             cmd.stdin(Stdio::null());
             cmd.stdout(Stdio::piped());
@@ -659,11 +696,11 @@ fn build_structured_command(
         }
         AgentKind::Codex => {
             let mut cmd = Command::new("codex");
+            let autonomous = matches!(permission, PermissionMode::Autonomous);
             let sandbox = match permission {
-                PermissionMode::Plan => "read-only",
-                PermissionMode::Ask | PermissionMode::AutoEdit | PermissionMode::Autonomous => {
-                    "workspace-write"
-                }
+                PermissionMode::Plan => Some("read-only"),
+                PermissionMode::Ask | PermissionMode::AutoEdit => Some("workspace-write"),
+                PermissionMode::Autonomous => None,
             };
 
             let trimmed = prompt.trim();
@@ -696,12 +733,15 @@ fn build_structured_command(
                 cmd.arg("resume");
                 cmd.arg(id);
             }
-            cmd.args([
-                "--json",
-                "--skip-git-repo-check",
-                "-c",
-                &format!("sandbox_mode=\"{sandbox}\""),
-            ]);
+            cmd.args(["--json", "--skip-git-repo-check"]);
+            if autonomous {
+                cmd.arg("--dangerously-bypass-approvals-and-sandbox");
+            } else if let Some(sandbox) = sandbox {
+                cmd.args(["-c", &format!("sandbox_mode=\"{sandbox}\"")]);
+            }
+            for img in &valid_images {
+                cmd.args(["-i", img]);
+            }
             if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
                 cmd.args(["-c", &format!("model=\"{}\"", m.trim())]);
             }
@@ -721,7 +761,12 @@ fn build_structured_command(
             cmd.stdin(Stdio::piped());
             cmd.stdout(Stdio::piped());
             cmd.stderr(Stdio::piped());
-            (cmd, Some(prompt.to_string()))
+            let effective_prompt = if prompt.trim().is_empty() && !valid_images.is_empty() {
+                "Analiza las imágenes adjuntas.".to_string()
+            } else {
+                prompt.to_string()
+            };
+            (cmd, Some(effective_prompt))
         }
         AgentKind::Fish => unreachable!(),
     }

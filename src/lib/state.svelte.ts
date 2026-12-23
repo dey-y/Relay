@@ -1,4 +1,5 @@
 import { applyCaelestiaTheme, FALLBACK_SCHEME } from './caelestia';
+import { stripAttachmentDataUrls } from './attachments.svelte';
 import {
   applyWorktreeAgent,
   cancelAgentTurn,
@@ -31,6 +32,7 @@ import {
   type ChatSide,
   type ChatViewTab,
   type CollaborationMode,
+  type ImageAttachment,
   type LiveCommandPayload,
   type McpBusEvent,
   type PermissionMode,
@@ -451,7 +453,11 @@ export class RelayState {
       project_path: projectPath,
       title: tab.title || 'Nueva conversación',
       updated_at: Date.now(),
-      messages: tab.messages,
+      messages: tab.messages.map((m) =>
+        m.attachments?.length
+          ? { ...m, attachments: stripAttachmentDataUrls(m.attachments) }
+          : m,
+      ),
       terminals: tab.terminals.map((slot) => ({
         kind: slot.kind,
         session_id: slot.sessionId,
@@ -460,7 +466,11 @@ export class RelayState {
         effort: slot.effort,
         cwd: slot.cwd,
         display_cwd: slot.displayCwd,
-        turns: slot.turns,
+        turns: slot.turns.map((t) =>
+          t.attachments?.length
+            ? { ...t, attachments: stripAttachmentDataUrls(t.attachments) }
+            : t,
+        ),
       })),
       director: tab.director,
     };
@@ -481,32 +491,117 @@ export class RelayState {
   }
 
   async openSavedSession(projectId: string, sessionId: string): Promise<void> {
+    const alreadyOpen = this.tabs.find((t) => t.id === sessionId);
+    if (alreadyOpen) {
+      this.activeTabId = alreadyOpen.id;
+      this.activeSection = 'work';
+      this.drawerOpen = false;
+      return;
+    }
+
     try {
       const snapshot = await loadRelaySession(projectId, sessionId);
-      const tab = this.createTab('empty', snapshot.project_path);
-      tab.id = snapshot.id;
-      tab.createdAt = snapshot.created_at || Date.now();
-      tab.title = snapshot.title || 'Nueva conversación';
-      tab.projectId = snapshot.project_id || projectId;
-      tab.director = snapshot.director === 'codex' ? 'codex' : 'agy';
-      tab.messages = snapshot.messages ?? [];
-      tab.terminals = (snapshot.terminals ?? []).map((saved) => {
-        const slot = makeSlot(saved.kind, saved.cwd || snapshot.project_path, this.defaultPermission, this.agentDefaults);
+      const existingBySnap = this.tabs.find((t) => t.id === snapshot.id);
+      if (existingBySnap) {
+        this.activeTabId = existingBySnap.id;
+        this.activeSection = 'work';
+        this.drawerOpen = false;
+        return;
+      }
+
+      const resolvedCwd =
+        (snapshot.project_path && snapshot.project_path.trim()) ||
+        this.activeTab?.cwd ||
+        this.initialCwd ||
+        '~';
+
+      const terminals = (snapshot.terminals ?? []).map((saved) => {
+        const slot = makeSlot(
+          saved.kind,
+          saved.cwd || resolvedCwd,
+          this.defaultPermission,
+          this.agentDefaults,
+        );
         slot.sessionId = saved.session_id;
         slot.modelId = saved.model_id || slot.modelId;
         slot.modelLabel = saved.model_label || slot.modelLabel;
         slot.effort = saved.effort || slot.effort;
-        slot.cwd = saved.cwd || snapshot.project_path;
+        slot.cwd = saved.cwd || resolvedCwd;
         slot.displayCwd = saved.display_cwd || `${folderBasename(slot.cwd)}/`;
-        slot.turns = saved.turns ?? [];
+        slot.turns = (saved.turns ?? []).map((t) => ({
+          ...t,
+          status: t.status === 'running' ? (t.responseText?.trim() ? 'done' : 'cancelled') : t.status,
+          tools: (t.tools ?? []).map((tool) => ({
+            ...tool,
+            status: tool.status === 'running' ? 'done' : tool.status,
+          })),
+        }));
         return slot;
       });
-      tab.layoutTree = null;
-      for (const slot of tab.terminals) tab.layoutTree = insertAuto(tab.layoutTree, slot.slotId, null);
-      tab.activeSlotId = tab.terminals[0]?.slotId ?? null;
-      tab.teamPhase = 'idle';
-      tab.collabMode = hasDualAgents(tab) ? 'manual' : 'manual';
-      this.activeTabId = tab.id;
+
+      let layoutTree: LayoutNode | null = null;
+      for (const slot of terminals) {
+        layoutTree = insertAuto(layoutTree, slot.slotId, null);
+      }
+
+      const restoredTab: WorkspaceTab = {
+        id: snapshot.id || sessionId,
+        createdAt: snapshot.created_at || Date.now(),
+        title: snapshot.title || 'Nueva conversación',
+        projectId: snapshot.project_id || projectId,
+        cwd: resolvedCwd,
+        director: snapshot.director === 'codex' ? 'codex' : 'agy',
+        permission: this.defaultPermission,
+        collabMode: 'manual',
+        teamPhase: 'idle',
+        dualRunState: 'idle',
+        worktreeSession: null,
+        worktreeBusy: false,
+        maximizedSlotId: null,
+        activeSlotId: terminals[0]?.slotId ?? null,
+        layoutTree,
+        terminals,
+        liveCommands: [],
+        pendingPlan: null,
+        approvedPlan: null,
+        tasks: [],
+        busMessages: [],
+        contracts: [],
+        locks: [],
+        pendingQuestion: null,
+        unreadAgentMessages: 0,
+        hopCount: 0,
+        consecutiveErrors: 0,
+        pendingWakeups: [],
+        messages: snapshot.messages ?? [],
+        activity: [
+          {
+            id: makeId('act'),
+            ts: nowTime(),
+            agent: 'relay',
+            cwd: `${folderBasename(resolvedCwd)}/`,
+            summary: `Conversación retomada: ${snapshot.title || 'Sin título'}`,
+            kind: 'session',
+          },
+        ],
+      };
+
+      // If the active tab is an untouched empty starter tab, reuse its slot cleanly
+      const activeIdx = this.tabs.findIndex((t) => t.id === this.activeTabId);
+      const activeCandidate = activeIdx >= 0 ? this.tabs[activeIdx] : null;
+      const isUntouchedEmpty =
+        activeCandidate &&
+        activeCandidate.terminals.length === 0 &&
+        !activeCandidate.worktreeSession &&
+        !activeCandidate.messages.some((m) => m.role === 'user' || m.role === 'director');
+
+      if (isUntouchedEmpty) {
+        this.tabs.splice(activeIdx, 1, restoredTab);
+      } else {
+        this.tabs.push(restoredTab);
+      }
+
+      this.activeTabId = restoredTab.id;
       this.activeSection = 'work';
       this.drawerOpen = false;
     } catch {
@@ -597,7 +692,7 @@ export class RelayState {
     this.activeTabId = tab.id;
     this.activeSection = 'work';
     this.scheduleSessionSave(tab.id);
-    return tab;
+    return this.tabs[this.tabs.length - 1];
   }
 
   setTabCwd(tabId: string, cwd: string): void {
@@ -1308,7 +1403,11 @@ export class RelayState {
 
   // ===== Phase 2: Dual Team Orchestrator + MCP Bus =====
 
-  async startTeamObjective(tabId: string, goal: string): Promise<void> {
+  async startTeamObjective(
+    tabId: string,
+    goal: string,
+    attachments: ImageAttachment[] = [],
+  ): Promise<void> {
     const tab = this.tabs.find((t) => t.id === tabId);
     if (!tab) return;
 
@@ -1343,6 +1442,7 @@ export class RelayState {
       permission: 'plan',
       cwd: `${folderBasename(tab.cwd)}/`,
       text: goal,
+      attachments: attachments.length > 0 ? attachments : undefined,
     });
 
     void logSessionEvent({
@@ -1379,6 +1479,7 @@ export class RelayState {
       'plan',
       true,
       `[Director] ${goal}`,
+      attachments,
     );
   }
 
@@ -2036,6 +2137,7 @@ export class RelayState {
     permissionOverride?: PermissionMode,
     attachMcp = false,
     displayPrompt?: string,
+    attachments: ImageAttachment[] = [],
   ): Promise<void> {
     const perm = permissionOverride ?? tab.permission;
     slot.appliedPermission = perm;
@@ -2048,6 +2150,7 @@ export class RelayState {
       id: makeId('turn'),
       ts: nowTime(),
       prompt: displayPrompt ?? prompt,
+      attachments: attachments.length > 0 ? attachments : undefined,
       permission: perm,
       responseText: '',
       tools: [],
@@ -2075,6 +2178,7 @@ export class RelayState {
       effort: slot.effort || null,
       attachMcp,
       prompt,
+      images: attachments.map((a) => a.path),
     }).catch((err) => {
       slot.isBusy = false;
       const last = slot.turns[slot.turns.length - 1];
@@ -2093,19 +2197,29 @@ export class RelayState {
     await this.dispatchToAgentSlot(tab, slot, prompt, 'autonomous', tab.collabMode === 'team');
   }
 
-  async sendChatPrompt(tabId: string, rawText: string): Promise<void> {
+  async sendChatPrompt(
+    tabId: string,
+    rawText: string,
+    attachments: ImageAttachment[] = [],
+  ): Promise<void> {
     const text = rawText.trim();
-    if (!text) return;
+    if (!text && attachments.length === 0) return;
     const tab = this.tabs.find((t) => t.id === tabId);
     if (!tab) return;
-    if (tab.title === 'Nueva conversación') tab.title = text.slice(0, 72);
+    const fallbackTitle =
+      attachments.length === 1
+        ? `Imagen: ${attachments[0].name}`
+        : `${attachments.length} imágenes adjuntas`;
+    if (tab.title === 'Nueva conversación') {
+      tab.title = (text || fallbackTitle).slice(0, 72);
+    }
     this.scheduleSessionSave(tab.id);
 
     // Intercept `/dual <objetivo>` or `/team <objetivo>` even in Manual mode
     const dualMatch = text.match(/^\/(dual|team)\b\s*(.*)$/is);
     if (dualMatch) {
       const goal = dualMatch[2].trim();
-      if (!goal) {
+      if (!goal && attachments.length === 0) {
         if (hasDualAgents(tab)) {
           this.setTabCollabMode(tab.id, 'team');
         } else {
@@ -2114,7 +2228,11 @@ export class RelayState {
         }
         return;
       }
-      await this.startTeamObjective(tab.id, goal);
+      await this.startTeamObjective(
+        tab.id,
+        goal || 'Analiza las imágenes adjuntas.',
+        attachments,
+      );
       return;
     }
 
@@ -2130,19 +2248,19 @@ export class RelayState {
     }
 
     // Local Relay slash commands
-    if (text.startsWith('/')) {
+    if (text.startsWith('/') && attachments.length === 0) {
       const handled = await this.tryHandleLocalSlashCommand(tab, text);
       if (handled) return;
     }
 
     // If an agent is waiting on `ask_mastermind`, treat the user's message as the answer!
-    if (tab.pendingQuestion) {
+    if (tab.pendingQuestion && text) {
       await this.answerMastermindQuestion(tab.id, text);
       return;
     }
 
     // If awaiting Plan approval: short confirmation approves, anything else adjusts the plan
-    if (tab.teamPhase === 'awaiting_approval' && tab.pendingPlan && !text.startsWith('@')) {
+    if (tab.teamPhase === 'awaiting_approval' && tab.pendingPlan && !text.startsWith('@') && text) {
       const normalized = text.trim().toLowerCase().replace(/[!.,]+$/, '');
       if (['si', 'sí', 'ok', 'vale', 'dale', 'procede', 'aprobar', 'aprobado', 'adelante'].includes(normalized)) {
         await this.approvePlan(tab.id);
@@ -2154,8 +2272,9 @@ export class RelayState {
 
     // If in Team mode and no explicit @mention override, route through the Orchestrator!
     if (tab.collabMode === 'team' && hasDualAgents(tab) && !text.startsWith('@')) {
+      const effectiveGoal = text || 'Analiza las imágenes adjuntas.';
       if (tab.teamPhase === 'idle' || tab.teamPhase === 'completed') {
-        await this.startTeamObjective(tab.id, text);
+        await this.startTeamObjective(tab.id, effectiveGoal, attachments);
         return;
       }
       // Steering/follow-up message to the Director during an active or paused Team session
@@ -2171,16 +2290,25 @@ export class RelayState {
           permission: tab.permission,
           cwd: `${folderBasename(tab.cwd)}/`,
           text,
+          attachments: attachments.length > 0 ? attachments : undefined,
         });
         void logSessionEvent({
           tabId: tab.id,
           workspace: tab.cwd,
           kind: 'steering',
           actor: 'mastermind',
-          summary: text,
+          summary: effectiveGoal,
         });
         const execPerm: PermissionMode = tab.permission === 'plan' ? 'autonomous' : tab.permission;
-        void this.dispatchToAgentSlot(tab, directorSlot, text, execPerm, true);
+        void this.dispatchToAgentSlot(
+          tab,
+          directorSlot,
+          effectiveGoal,
+          execPerm,
+          true,
+          undefined,
+          attachments,
+        );
         return;
       }
     }
@@ -2194,25 +2322,25 @@ export class RelayState {
     if (numMatch) {
       const idx = parseInt(numMatch[1], 10) - 1;
       const chosen = tab.terminals[idx];
-      cleanPrompt = numMatch[2].trim() || text;
+      cleanPrompt = numMatch[2].trim();
       if (chosen) {
         targetSlots = [chosen];
         targetLabel = `${idx + 1} · ${slotDisplayName(tab, chosen)}`;
       }
     } else if (/^@(ambos|all|todos)\b/i.test(text)) {
-      cleanPrompt = text.replace(/^@(ambos|all|todos)\s*/i, '').trim() || text;
+      cleanPrompt = text.replace(/^@(ambos|all|todos)\s*/i, '').trim();
       targetSlots = [...tab.terminals];
       targetLabel = 'todos';
     } else if (/^@agy\b/i.test(text)) {
-      cleanPrompt = text.replace(/^@agy\s*/i, '').trim() || text;
+      cleanPrompt = text.replace(/^@agy\s*/i, '').trim();
       targetSlots = tab.terminals.filter((s) => s.kind === 'agy');
       targetLabel = 'agy';
     } else if (/^@codex\b/i.test(text)) {
-      cleanPrompt = text.replace(/^@codex\s*/i, '').trim() || text;
+      cleanPrompt = text.replace(/^@codex\s*/i, '').trim();
       targetSlots = tab.terminals.filter((s) => s.kind === 'codex');
       targetLabel = 'codex';
     } else if (/^@fish\b/i.test(text)) {
-      cleanPrompt = text.replace(/^@fish\s*/i, '').trim() || text;
+      cleanPrompt = text.replace(/^@fish\s*/i, '').trim();
       const activeFish = tab.terminals.find(
         (s) => s.slotId === tab.activeSlotId && s.kind === 'fish',
       );
@@ -2231,6 +2359,11 @@ export class RelayState {
     }
 
     const activeCwd = targetSlots[0]?.displayCwd ?? `${folderBasename(tab.cwd)}/`;
+    const agentPrompt = cleanPrompt || 'Analiza las imágenes adjuntas.';
+    const attachmentSummary =
+      attachments.length > 0
+        ? ` [${attachments.length} ${attachments.length === 1 ? 'imagen' : 'imágenes'}]`
+        : '';
 
     tab.messages.push({
       id: makeId('msg'),
@@ -2240,6 +2373,7 @@ export class RelayState {
       permission: targetSlots.some((s) => s.kind !== 'fish') ? tab.permission : undefined,
       cwd: activeCwd,
       text: cleanPrompt,
+      attachments: attachments.length > 0 ? attachments : undefined,
     });
 
     if (targetSlots.length === 0) {
@@ -2256,7 +2390,11 @@ export class RelayState {
     for (const slot of targetSlots) {
       if (slot.kind === 'fish') {
         if (!slot.ptyId || slot.status !== 'running') continue;
-        await sendPrompt(slot.ptyId, cleanPrompt).catch((err) => {
+        const quotedPaths = attachments
+          .map((a) => `'${a.path.replace(/'/g, "'\\''")}'`)
+          .join(' ');
+        const fishCmd = [cleanPrompt, quotedPaths].filter(Boolean).join(' ');
+        await sendPrompt(slot.ptyId, fishCmd).catch((err) => {
           tab.messages.push({
             id: makeId('msg'),
             ts: nowTime(),
@@ -2266,15 +2404,24 @@ export class RelayState {
           });
         });
       } else {
-        void this.dispatchToAgentSlot(tab, slot, cleanPrompt, undefined, false);
+        void this.dispatchToAgentSlot(
+          tab,
+          slot,
+          agentPrompt,
+          undefined,
+          false,
+          cleanPrompt || fallbackTitle,
+          attachments,
+        );
       }
 
+      const logLine = `${cleanPrompt || fallbackTitle}${cleanPrompt ? attachmentSummary : ''}`;
       void logSessionEvent({
         tabId: tab.id,
         workspace: tab.cwd,
         kind: 'prompt',
         actor: slot.kind,
-        summary: cleanPrompt,
+        summary: logLine,
       });
 
       tab.activity.push({
@@ -2282,7 +2429,7 @@ export class RelayState {
         ts: nowTime(),
         agent: slot.kind,
         cwd: slot.displayCwd,
-        summary: cleanPrompt.length > 84 ? `${cleanPrompt.slice(0, 84)}…` : cleanPrompt,
+        summary: logLine.length > 84 ? `${logLine.slice(0, 84)}…` : logLine,
         kind: 'prompt',
       });
     }

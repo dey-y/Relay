@@ -3,6 +3,7 @@
   import ActivityView from './components/ActivityView.svelte';
   import HistoryView from './components/HistoryView.svelte';
   import IconRail from './components/IconRail.svelte';
+  import ImageLightbox from './components/ImageLightbox.svelte';
   import ProjectsDrawer from './components/ProjectsDrawer.svelte';
   import QuickPanelModal from './components/QuickPanelModal.svelte';
   import QuotasView from './components/QuotasView.svelte';
@@ -272,7 +273,8 @@
           onToggleMaximizeSlot={(slotId) => appState.toggleMaximizeSlot(tab.id, slotId)}
           onSetPermission={(mode) => appState.setTabPermission(tab.id, mode)}
           onClearFinishedCommands={() => appState.clearFinishedCommands(tab.id)}
-          onSendPrompt={(text) => appState.sendChatPrompt(tab.id, text)}
+          onSendPrompt={(text, attachments) =>
+            appState.sendChatPrompt(tab.id, text, attachments)}
           onApprovePlan={() => appState.approvePlan(tab.id)}
           onAdjustPlan={(feedback) => appState.adjustPlan(tab.id, feedback)}
           onCancelPlan={() => appState.cancelPlan(tab.id)}
@@ -336,6 +338,8 @@
     </main>
   </div>
 </div>
+
+<ImageLightbox />
 
 <QuickPanelModal
   open={quickPanelOpen}

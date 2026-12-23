@@ -1,6 +1,7 @@
 mod activity;
 mod adapters;
 mod agents;
+mod attachments;
 mod caelestia;
 mod complete;
 mod config;
@@ -14,6 +15,7 @@ mod worktree;
 use activity::ActivityHeatmapData;
 use adapters::{AgentKind, PermissionMode};
 use agents::{AgentDefaults, AgentRunner};
+use attachments::SavedAttachment;
 use caelestia::CaelestiaScheme;
 use complete::CompletionResponse;
 use config::{LoadedConfig, RelayConfig};
@@ -140,6 +142,7 @@ fn run_agent_turn(
     effort: Option<String>,
     attach_mcp: bool,
     prompt: String,
+    images: Option<Vec<String>>,
 ) -> Result<(), String> {
     let mcp_url = if attach_mcp {
         let agent_name = match kind {
@@ -158,8 +161,52 @@ fn run_agent_turn(
     };
 
     state.agents.run_turn(
-        app, slot_id, kind, permission, cwd, session_id, model, effort, mcp_url, prompt,
+        app,
+        slot_id,
+        kind,
+        permission,
+        cwd,
+        session_id,
+        model,
+        effort,
+        mcp_url,
+        prompt,
+        images.unwrap_or_default(),
     )
+}
+
+#[tauri::command]
+fn save_attachment_bytes(
+    name: Option<String>,
+    mime: Option<String>,
+    bytes_base64: String,
+) -> Result<SavedAttachment, String> {
+    attachments::save_attachment_bytes(name, mime, bytes_base64)
+}
+
+#[tauri::command]
+fn import_attachment_file(source_path: String) -> Result<SavedAttachment, String> {
+    attachments::import_attachment_file(source_path)
+}
+
+#[tauri::command]
+fn read_clipboard_image() -> Result<Option<SavedAttachment>, String> {
+    attachments::read_clipboard_image()
+}
+
+#[tauri::command]
+fn read_clipboard_text() -> Result<String, String> {
+    attachments::read_clipboard_text()
+}
+
+#[tauri::command]
+fn write_clipboard_text(text: String) -> Result<(), String> {
+    attachments::write_clipboard_text(text)
+}
+
+#[tauri::command]
+fn read_attachment_data_url(path: String) -> Result<String, String> {
+    attachments::read_attachment_data_url(path)
 }
 
 #[tauri::command]
@@ -365,6 +412,12 @@ pub fn run() {
             get_agent_defaults,
             run_agent_turn,
             cancel_agent_turn,
+            save_attachment_bytes,
+            import_attachment_file,
+            read_clipboard_image,
+            read_clipboard_text,
+            write_clipboard_text,
+            read_attachment_data_url,
             log_session_event,
             list_history_sessions,
             read_history_session,

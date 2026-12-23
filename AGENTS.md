@@ -2,6 +2,7 @@
 
 ## Fuente Única de Verdad (SSOT)
 - Toda la documentación viva del proyecto (arquitectura, diseño UI/UX v3, ADRs, roadmap y estado actual) vive exclusivamente en `~/Workspace/MyVault/01_Proyectos/Relay/`.
+- **Actualización automática obligatoria:** tras cualquier cambio relevante en Relay (nuevas funcionalidades, cambios de arquitectura/UI, fixes importantes o instalaciones), actualiza siempre `~/Workspace/MyVault/01_Proyectos/Relay/Estado_Actual.md`, `Decisiones_Tecnicas.md` (si aplica) y `~/Workspace/MyVault/00_Contexto/Indice_Activo.md` para que quede constancia permanente aunque se borren los chats locales de Relay.
 - **No crear** carpetas `docs/`, planes ni diarios paralelos dentro de este repositorio.
 - **No guardar** trazas crudas ni sesiones dentro del repo; pertenecen a `~/.local/share/relay/sessions/`.
 

@@ -389,10 +389,20 @@ export interface AgentToolStep {
   durationMs: number | null;
 }
 
+export interface ImageAttachment {
+  id: string;
+  name: string;
+  path: string;
+  mime: string;
+  size_bytes: number;
+  data_url?: string;
+}
+
 export interface AgentTurn {
   id: string;
   ts: string;
   prompt: string;
+  attachments?: ImageAttachment[];
   permission: PermissionMode;
   responseText: string;
   tools: AgentToolStep[];
@@ -480,6 +490,7 @@ export interface ChatMessage {
   permission?: PermissionMode;
   cwd?: string;
   text: string;
+  attachments?: ImageAttachment[];
 }
 
 export interface ActivityEntry {

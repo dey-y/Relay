@@ -12,6 +12,7 @@ import type {
   CaelestiaScheme,
   CompletionResponse,
   GitDiffSummary,
+  ImageAttachment,
   LiveCommandPayload,
   LoadedConfig,
   McpBusEvent,
@@ -140,6 +141,7 @@ export async function runAgentTurn(params: {
   effort: string | null;
   attachMcp: boolean;
   prompt: string;
+  images?: string[];
 }): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke('run_agent_turn', {
@@ -153,6 +155,118 @@ export async function runAgentTurn(params: {
     effort: params.effort,
     attachMcp: params.attachMcp,
     prompt: params.prompt,
+    images: params.images && params.images.length > 0 ? params.images : null,
+  });
+}
+
+export async function saveAttachmentBytes(params: {
+  name?: string;
+  mime?: string;
+  bytesBase64: string;
+}): Promise<ImageAttachment> {
+  if (!isTauriRuntime()) {
+    const id = `att-mock-${Date.now().toString(36)}`;
+    const mime = params.mime || 'image/png';
+    return {
+      id,
+      name: params.name || 'captura.png',
+      path: `/tmp/${id}.png`,
+      mime,
+      size_bytes: Math.floor((params.bytesBase64.length * 3) / 4),
+      data_url: params.bytesBase64.startsWith('data:')
+        ? params.bytesBase64
+        : `data:${mime};base64,${params.bytesBase64}`,
+    };
+  }
+  return invoke<ImageAttachment>('save_attachment_bytes', {
+    name: params.name ?? null,
+    mime: params.mime ?? null,
+    bytesBase64: params.bytesBase64,
+  });
+}
+
+export async function importAttachmentFile(sourcePath: string): Promise<ImageAttachment> {
+  if (!isTauriRuntime()) {
+    throw new Error('Importar archivos locales requiere Relay nativo');
+  }
+  return invoke<ImageAttachment>('import_attachment_file', { sourcePath });
+}
+
+export async function readClipboardImage(): Promise<ImageAttachment | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ImageAttachment | null>('read_clipboard_image');
+}
+
+export async function readClipboardText(): Promise<string> {
+  if (isTauriRuntime()) {
+    try {
+      const text = await invoke<string>('read_clipboard_text');
+      if (text) return text;
+    } catch {
+      // fallback to browser clipboard
+    }
+  }
+  try {
+    return await navigator.clipboard.readText();
+  } catch {
+    return '';
+  }
+}
+
+export async function writeClipboardText(text: string): Promise<void> {
+  if (!text) return;
+  if (isTauriRuntime()) {
+    try {
+      await invoke<void>('write_clipboard_text', { text });
+      return;
+    } catch {
+      // fallback to browser clipboard
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // ignore clipboard errors
+  }
+}
+
+export async function readAttachmentDataUrl(path: string): Promise<string> {
+  if (!isTauriRuntime()) return '';
+  return invoke<string>('read_attachment_data_url', { path });
+}
+
+export async function pickImageFiles(): Promise<string[]> {
+  if (!isTauriRuntime()) return [];
+  const selected = await open({
+    directory: false,
+    multiple: true,
+    title: 'Adjuntar imágenes o capturas',
+    filters: [
+      {
+        name: 'Imágenes',
+        extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif'],
+      },
+    ],
+  });
+  if (!selected) return [];
+  return Array.isArray(selected) ? selected : [selected];
+}
+
+export async function onWindowDragDrop(
+  handler: (event: { type: 'enter' | 'over' | 'drop' | 'leave'; paths?: string[] }) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return getCurrentWindow().onDragDropEvent((event) => {
+    const payload = event.payload;
+    if (payload.type === 'enter') {
+      handler({ type: 'enter', paths: payload.paths });
+    } else if (payload.type === 'over') {
+      handler({ type: 'over' });
+    } else if (payload.type === 'drop') {
+      handler({ type: 'drop', paths: payload.paths });
+    } else {
+      handler({ type: 'leave' });
+    }
   });
 }
 

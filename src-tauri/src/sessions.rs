@@ -1,5 +1,7 @@
+use crate::attachments;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -340,8 +342,127 @@ pub fn rename_relay_session(
 }
 
 pub fn delete_relay_session(project: String, session_id: String) -> Result<(), String> {
-    fs::remove_file(session_file(&project, &session_id))
-        .map_err(|e| format!("No se pudo borrar la sesión: {e}"))
+    let target = session_file(&project, &session_id);
+    let attachments_root = attachments::attachments_dir()?;
+    let deleted_candidates = read_session_attachment_paths(&target, &attachments_root);
+
+    fs::remove_file(&target).map_err(|e| format!("No se pudo borrar la sesión: {e}"))?;
+
+    if deleted_candidates.is_empty() {
+        return Ok(());
+    }
+
+    cleanup_deleted_session_attachments_at(
+        &root().join("sessions"),
+        &attachments_root,
+        &deleted_candidates,
+    )
+    .map(|_| ())
+    .map_err(|e| format!("La sesión se borró, pero no se pudieron limpiar los adjuntos: {e}"))
+}
+
+fn read_session_attachment_paths(path: &Path, attachments_root: &Path) -> HashSet<PathBuf> {
+    let mut paths = HashSet::new();
+    if let Ok(raw) = fs::read_to_string(path) {
+        if let Ok(value) = serde_json::from_str::<Value>(&raw) {
+            collect_attachment_paths(&value, attachments_root, &mut paths);
+        }
+    }
+    paths
+}
+
+fn collect_attachment_paths(
+    value: &Value,
+    attachments_root: &Path,
+    referenced: &mut HashSet<PathBuf>,
+) {
+    match value {
+        Value::Object(object) => {
+            if let Some(Value::Array(attachments)) = object.get("attachments") {
+                for attachment in attachments {
+                    let Some(path) = attachment.get("path").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let path = PathBuf::from(path);
+                    if path.starts_with(attachments_root) {
+                        referenced.insert(path);
+                    }
+                }
+            }
+            for child in object.values() {
+                collect_attachment_paths(child, attachments_root, referenced);
+            }
+        }
+        Value::Array(values) => {
+            for child in values {
+                collect_attachment_paths(child, attachments_root, referenced);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn referenced_attachment_paths(
+    sessions_root: &Path,
+    attachments_root: &Path,
+) -> Result<HashSet<PathBuf>, String> {
+    let mut referenced = HashSet::new();
+    let Ok(projects) = fs::read_dir(sessions_root) else {
+        return Ok(referenced);
+    };
+
+    for project in projects.flatten().filter(|entry| entry.path().is_dir()) {
+        let files = fs::read_dir(project.path())
+            .map_err(|e| format!("No se pudieron leer las sesiones: {e}"))?;
+        for file in files.flatten() {
+            let path = file.path();
+            if !is_state_file(&path) {
+                continue;
+            }
+            let raw = fs::read_to_string(&path)
+                .map_err(|e| format!("No se pudo leer la sesión {}: {e}", path.display()))?;
+            let value: Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("Sesión inválida {}: {e}", path.display()))?;
+            collect_attachment_paths(&value, attachments_root, &mut referenced);
+        }
+    }
+
+    Ok(referenced)
+}
+
+fn cleanup_deleted_session_attachments_at(
+    sessions_root: &Path,
+    attachments_root: &Path,
+    deleted_candidates: &HashSet<PathBuf>,
+) -> Result<usize, String> {
+    if deleted_candidates.is_empty() {
+        return Ok(0);
+    }
+    let still_referenced = referenced_attachment_paths(sessions_root, attachments_root)?;
+    let mut removed = 0;
+
+    for path in deleted_candidates {
+        if !path.starts_with(attachments_root) || still_referenced.contains(path) {
+            continue;
+        }
+        match fs::metadata(path) {
+            Ok(meta) if meta.is_file() => {
+                fs::remove_file(path)
+                    .map_err(|e| format!("No se pudo borrar el adjunto {}: {e}", path.display()))?;
+                removed += 1;
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(format!(
+                    "No se pudo inspeccionar el adjunto {}: {err}",
+                    path.display()
+                ));
+            }
+        }
+    }
+
+    Ok(removed)
 }
 
 pub fn add_pinned_project(project: Value) -> Result<(), String> {
@@ -388,4 +509,85 @@ pub fn remove_pinned_project(project_id: String) -> Result<(), String> {
     let mut all = read_pinned();
     all.retain(|p| p.id != project_id);
     write_pinned(&all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_removes_only_deleted_session_unreferenced_attachments_and_preserves_drafts() {
+        let test_root = std::env::temp_dir().join(format!(
+            "relay-session-attachments-test-{}",
+            std::process::id()
+        ));
+        let sessions_root = test_root.join("sessions");
+        let project_root = sessions_root.join("project");
+        let attachments_root = test_root.join("attachments");
+        fs::create_dir_all(&project_root).expect("crear sesiones de prueba");
+        fs::create_dir_all(&attachments_root).expect("crear adjuntos de prueba");
+
+        let shared = attachments_root.join("shared.png");
+        let deleted_only = attachments_root.join("deleted_only.png");
+        let unsent_draft = attachments_root.join("unsent_draft.png");
+        fs::write(&shared, b"shared").expect("crear adjunto compartido");
+        fs::write(&deleted_only, b"deleted").expect("crear adjunto de sesión borrada");
+        fs::write(&unsent_draft, b"draft").expect("crear adjunto pendiente en borrador");
+
+        // Remaining session still references `shared.png`
+        let remaining_session = serde_json::json!({
+            "attachments": [{"path": shared.to_string_lossy()}]
+        });
+        fs::write(
+            project_root.join("remaining.state.json"),
+            serde_json::to_vec(&remaining_session).expect("serializar sesión restante"),
+        )
+        .expect("crear sesión restante");
+
+        // Deleted session referenced both `shared.png` and `deleted_only.png`
+        let candidates: HashSet<PathBuf> = [shared.clone(), deleted_only.clone()].into_iter().collect();
+
+        let removed = cleanup_deleted_session_attachments_at(
+            &sessions_root,
+            &attachments_root,
+            &candidates,
+        )
+        .expect("limpiar adjuntos");
+
+        assert_eq!(removed, 1);
+        assert!(shared.exists());
+        assert!(!deleted_only.exists());
+        assert!(unsent_draft.exists());
+        fs::remove_dir_all(test_root).expect("limpiar directorio de prueba");
+    }
+
+    #[test]
+    fn cleanup_ignores_paths_outside_relay_attachments() {
+        let test_root = std::env::temp_dir().join(format!(
+            "relay-session-external-attachment-test-{}",
+            std::process::id()
+        ));
+        let sessions_root = test_root.join("sessions");
+        let project_root = sessions_root.join("project");
+        let attachments_root = test_root.join("attachments");
+        let external_root = test_root.join("originals");
+        fs::create_dir_all(&project_root).expect("crear sesiones de prueba");
+        fs::create_dir_all(&attachments_root).expect("crear adjuntos de prueba");
+        fs::create_dir_all(&external_root).expect("crear originales de prueba");
+
+        let external = external_root.join("original.png");
+        fs::write(&external, b"original").expect("crear original");
+        let candidates: HashSet<PathBuf> = [external.clone()].into_iter().collect();
+
+        let removed = cleanup_deleted_session_attachments_at(
+            &sessions_root,
+            &attachments_root,
+            &candidates,
+        )
+        .expect("limpiar adjuntos");
+
+        assert_eq!(removed, 0);
+        assert!(external.exists());
+        fs::remove_dir_all(test_root).expect("limpiar directorio de prueba");
+    }
 }

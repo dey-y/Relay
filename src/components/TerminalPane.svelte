@@ -4,7 +4,15 @@
   import { Terminal } from '@xterm/xterm';
   import { onDestroy, onMount } from 'svelte';
   import { buildXtermTheme } from '../lib/caelestia';
-  import { killPty, onPtyData, resizePty, spawnPty, writePty } from '../lib/ipc';
+  import {
+    killPty,
+    onPtyData,
+    readClipboardText,
+    resizePty,
+    spawnPty,
+    writeClipboardText,
+    writePty,
+  } from '../lib/ipc';
   import type { CaelestiaScheme, PermissionMode, TerminalSlot } from '../lib/types';
 
   interface Props {
@@ -125,6 +133,38 @@
       term.loadAddon(fitAddon);
       term.loadAddon(new WebLinksAddon());
       term.open(containerEl);
+
+      term.attachCustomKeyEventHandler((ev) => {
+        const key = ev.key.toLowerCase();
+        const isCopy =
+          (ev.ctrlKey && ev.shiftKey && !ev.altKey && !ev.metaKey && key === 'c') ||
+          (ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey && ev.key === 'Insert');
+        const isPaste =
+          (ev.ctrlKey && ev.shiftKey && !ev.altKey && !ev.metaKey && key === 'v') ||
+          (!ev.ctrlKey && ev.shiftKey && !ev.altKey && !ev.metaKey && ev.key === 'Insert');
+
+        if (isCopy) {
+          if (ev.type === 'keydown' && term?.hasSelection()) {
+            ev.preventDefault();
+            void writeClipboardText(term.getSelection());
+          }
+          return false;
+        }
+
+        if (isPaste) {
+          if (ev.type === 'keydown') {
+            ev.preventDefault();
+            void readClipboardText().then((text) => {
+              if (text && term) {
+                term.paste(text);
+              }
+            });
+          }
+          return false;
+        }
+
+        return true;
+      });
 
       term.onData((data) => {
         if (activePtyId) {

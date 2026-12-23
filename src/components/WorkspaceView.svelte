@@ -8,6 +8,7 @@
     type CaelestiaScheme,
     type ChatSide,
     type ChatViewTab,
+    type ImageAttachment,
     type PermissionMode,
     type ReasoningEffort,
     type TerminalSlot,
@@ -50,7 +51,7 @@
     onToggleMaximizeSlot: (slotId: string) => void;
     onSetPermission: (mode: PermissionMode) => void;
     onClearFinishedCommands: () => void;
-    onSendPrompt: (text: string) => Promise<void>;
+    onSendPrompt: (text: string, attachments?: ImageAttachment[]) => Promise<void>;
     onApprovePlan: () => Promise<void>;
     onAdjustPlan: (feedback: string) => Promise<void>;
     onCancelPlan: () => void;
@@ -485,6 +486,7 @@
         {targetSlot}
         {agentDefaults}
         {maxHops}
+        {visible}
         {chatView}
         {chatSide}
         {chatWidth}

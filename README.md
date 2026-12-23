@@ -31,6 +31,7 @@ Antes de Relay, combinar ambos agentes en un mismo proyecto obligaba a abrir var
 - **Relevo inteligente (`⇄ Relevar`) y Modo Aislado (`git worktree`):** traspasa el liderazgo con resumen de turnos, estado Git y tareas pendientes en un clic, o activa `⎇ Aislado` para que cada agente trabaje en su propio *worktree* temporal con visor comparativo de diffs y merge seguro.
 - **Cuotas, Tokens en vivo y Mapa de calor:** anillos SVG leyendo `agy usage --json` y rollouts de `~/.codex/sessions/`, micro-lectura 5 h en la barra superior, telemetría de tokens en directo en cada panel, mapa de calor de los últimos 6 meses y trazas locales en `~/.local/share/relay/` con exportación manual a Obsidian (`MyVault`).
 - **Proyectos y Chats:** cajón lateral con `Ctrl+Shift+B` para organizar proyectos fijados y conversaciones guardadas; las pestañas vacías muestran `Ctrl+N` para empezar a crear sin ruido visual.
+- **Imágenes y capturas en Chat:** pega capturas con `Ctrl+V` (con respaldo `wl-paste` en Wayland/Hyprland), adjunta desde el selector nativo o arrastra imágenes al Centro de mando; se envían nativamente a `codex` (`-i`) y `agy` (`--add-dir` + `read_file`), se muestran en miniaturas con visor ampliado (*lightbox*) y se conservan al restaurar sesiones.
 
 ---
 
@@ -47,6 +48,7 @@ Antes de Relay, combinar ambos agentes en un mismo proyecto obligaba a abrir var
 | `/dual <objetivo>` | Iniciar sesión colaborativa en Modo Equipo con Plan obligatorio |
 | `/handover [nota]` | Pasar el relevo con contexto al otro agente |
 | `/` y `Tab` (en Chat) | Menú de comandos slash y autocompletado nativo (`fish` / rutas / `@panel`) |
+| `Ctrl+V` / arrastrar (en Chat) | Pegar capturas del portapapeles o adjuntar imágenes para `agy`, `codex` y `fish` |
 
 ---
 

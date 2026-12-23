@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import { attachmentStore } from '../lib/attachments.svelte';
   import { renderMarkdown } from '../lib/markdown';
   import {
     EFFORT_LEVELS,
@@ -430,10 +431,34 @@
         {#each slot.turns as turn (turn.id)}
           <article class="turn">
             <div class="turn-prompt">
-              <span class="prompt-chevron">›</span>
-              <span class="prompt-text">{turn.prompt}</span>
-              <span class="prompt-ts">{turn.ts}</span>
+              <div class="prompt-head">
+                <span class="prompt-author">Tú</span>
+                <span class="prompt-ts">{turn.ts}</span>
+              </div>
+              <div class="prompt-text">{turn.prompt}</div>
             </div>
+
+            {#if turn.attachments && turn.attachments.length > 0}
+              <div class="turn-attachments">
+                {#each turn.attachments as att (att.id)}
+                  <button
+                    type="button"
+                    class="turn-att-thumb"
+                    title={`${att.name} · Clic para ampliar`}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      void attachmentStore.openLightbox(att);
+                    }}
+                  >
+                    {#if attachmentStore.getPreview(att)}
+                      <img src={attachmentStore.getPreview(att) ?? ''} alt={att.name} />
+                    {:else}
+                      <span class="turn-att-fallback">{att.name}</span>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+            {/if}
 
             {#if turn.tools.length > 0}
               <div class="tools-list">
@@ -488,8 +513,14 @@
                 <div class="chat-routed-note">↗ Respuesta enviada al Centro de mando (Chat)</div>
               {/if}
             {:else if turn.responseText}
-              <div class="turn-response">
-                {@html renderMarkdown(turn.responseText)}
+              <div class="turn-response-wrap">
+                <div class="response-head">
+                  <span class={['response-dot', slot.kind]}></span>
+                  <span class="response-author">{slot.kind === 'agy' ? 'Antigravity' : 'Codex'}</span>
+                </div>
+                <div class="turn-response">
+                  {@html renderMarkdown(turn.responseText)}
+                </div>
               </div>
             {:else if turn.status === 'running'}
               <div class="thinking-row">
@@ -991,21 +1022,34 @@
 
   .turn-prompt {
     display: flex;
-    align-items: baseline;
-    gap: 7px;
+    flex-direction: column;
+    gap: 4px;
+    padding: 9px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid color-mix(in srgb, var(--primary) 26%, var(--border));
+    background: color-mix(in srgb, var(--primary-soft) 72%, var(--surface));
     font-size: 13px;
-    font-weight: 550;
+    line-height: 1.5;
     color: var(--text);
   }
 
-  .prompt-chevron {
+  .prompt-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .prompt-author {
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
     color: var(--primary);
-    font-family: var(--font-mono);
-    font-weight: 700;
   }
 
   .prompt-text {
-    flex: 1;
+    font-weight: 500;
     white-space: pre-wrap;
     word-break: break-word;
   }
@@ -1016,6 +1060,81 @@
     font-weight: 400;
     color: var(--muted);
     flex-shrink: 0;
+  }
+
+  .turn-response-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-left: 2px;
+  }
+
+  .response-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .response-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    background: var(--primary);
+  }
+
+  .response-dot.codex {
+    background: var(--tertiary);
+  }
+
+  .response-author {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+  }
+
+  .turn-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-left: 14px;
+  }
+
+  .turn-att-thumb {
+    width: 64px;
+    height: 48px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: border-color var(--transition-fast), transform var(--transition-fast);
+  }
+
+  .turn-att-thumb:hover {
+    border-color: var(--primary);
+    transform: translateY(-1px);
+  }
+
+  .turn-att-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .turn-att-fallback {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--muted);
+    padding: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* Inline collapsible tool / command steps */

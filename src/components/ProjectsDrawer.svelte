@@ -179,13 +179,15 @@
   }
 </script>
 
-{#if open}
-  <aside
-    class={['projects-drawer', { resizing }]}
-    style:width={`${drawerWidth}px`}
-    style:flex-basis={`${drawerWidth}px`}
-    aria-label="Proyectos y Chats"
-  >
+<aside
+  class={['projects-drawer', { closed: !open, resizing }]}
+  style:width={open ? `${drawerWidth}px` : '0px'}
+  style:flex-basis={open ? `${drawerWidth}px` : '0px'}
+  aria-label="Proyectos y Chats"
+  aria-hidden={!open}
+  inert={!open || undefined}
+>
+  <div class="projects-drawer-inner" style:width={`${drawerWidth}px`}>
     <header class="drawer-header">
       <h2 class="drawer-title">Proyectos</h2>
       <div class="header-actions">
@@ -491,6 +493,9 @@
       {/if}
     </div>
 
+  </div>
+
+  {#if open}
     <div
       class="drawer-resizer"
       role="separator"
@@ -503,8 +508,8 @@
       onpointercancel={handleResizeUp}
       ondblclick={() => (drawerWidth = DEFAULT_WIDTH)}
     ></div>
-  </aside>
-{/if}
+  {/if}
+</aside>
 
 <style>
   .projects-drawer {
@@ -512,16 +517,49 @@
     flex: 0 0 204px;
     width: 204px;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     min-height: 0;
     background: var(--bg-rail);
     border-right: 1px solid var(--border);
+    overflow: hidden;
+    opacity: 1;
     z-index: 18;
-    animation: drawer-in 170ms var(--ease-out);
+    transition:
+      width var(--transition-panel),
+      flex-basis var(--transition-panel),
+      opacity 180ms ease,
+      border-right-color 180ms ease;
+    will-change: width, opacity;
+  }
+
+  .projects-drawer.closed {
+    opacity: 0;
+    border-right-color: transparent;
+    pointer-events: none;
   }
 
   .projects-drawer.resizing {
     user-select: none;
+    transition: none;
+  }
+
+  .projects-drawer-inner {
+    height: 100%;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    transform: translateX(0);
+    transition: transform var(--transition-panel);
+    will-change: transform;
+  }
+
+  .projects-drawer.closed .projects-drawer-inner {
+    transform: translateX(-14px);
+  }
+
+  .projects-drawer.resizing .projects-drawer-inner {
+    transition: none;
   }
 
   .drawer-resizer {
@@ -1031,14 +1069,10 @@
     border-color: var(--primary);
   }
 
-  @keyframes drawer-in {
-    from {
-      opacity: 0;
-      transform: translateX(-8px);
-    }
-    to {
-      opacity: 1;
-      transform: none;
+  @media (prefers-reduced-motion: reduce) {
+    .projects-drawer,
+    .projects-drawer-inner {
+      transition: none;
     }
   }
 </style>

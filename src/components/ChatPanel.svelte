@@ -1,6 +1,18 @@
 <script lang="ts">
-  import { tick } from 'svelte';
-  import { completeInput } from '../lib/ipc';
+  import { onDestroy, onMount, tick } from 'svelte';
+  import {
+    attachmentStore,
+    formatAttachmentSize,
+    isImageFilePath,
+  } from '../lib/attachments.svelte';
+  import {
+    completeInput,
+    importAttachmentFile,
+    onWindowDragDrop,
+    pickImageFiles,
+    readClipboardImage,
+    saveAttachmentBytes,
+  } from '../lib/ipc';
   import { renderMarkdown } from '../lib/markdown';
   import {
     EFFORT_LEVELS,
@@ -11,6 +23,7 @@
     type ChatSide,
     type ChatViewTab,
     type CompletionItem,
+    type ImageAttachment,
     type PermissionMode,
     type TerminalSlot,
     type WorkspaceTab,
@@ -22,6 +35,7 @@
     targetSlot: TerminalSlot | null;
     agentDefaults: AgentDefaults;
     maxHops: number;
+    visible: boolean;
     chatView: ChatViewTab;
     chatSide: ChatSide;
     chatWidth: number;
@@ -31,7 +45,7 @@
     onCycleTarget: () => void;
     onSetPermission: (mode: PermissionMode) => void;
     onClearFinishedCommands: () => void;
-    onSendPrompt: (text: string) => Promise<void>;
+    onSendPrompt: (text: string, attachments?: ImageAttachment[]) => Promise<void>;
     onApprovePlan: () => Promise<void>;
     onAdjustPlan: (feedback: string) => Promise<void>;
     onCancelPlan: () => void;
@@ -44,6 +58,7 @@
     targetSlot,
     agentDefaults,
     maxHops,
+    visible,
     chatView,
     chatSide,
     chatWidth,
@@ -62,7 +77,13 @@
   }: Props = $props();
 
   let draft = $state('');
+  let pendingAttachments = $state<ImageAttachment[]>([]);
+  let attachError = $state<string | null>(null);
+  let attaching = $state(false);
+  let draggingFiles = $state(false);
   let permMenuOpen = $state(false);
+  let unlistenDragDrop: (() => void) | null = null;
+  let attachErrorTimer: ReturnType<typeof setTimeout> | null = null;
   let sending = $state(false);
   let adjustingPlan = $state(false);
   let adjustText = $state('');
@@ -111,11 +132,171 @@
   });
   let canSubmitDraft = $derived(
     Boolean(
-      draft.trim() &&
+      (draft.trim() || pendingAttachments.length > 0) &&
         !sending &&
         (targetSlot || tab.pendingQuestion || draft.trimStart().toLowerCase().startsWith('/dual')),
     ),
   );
+
+  function showAttachError(message: string) {
+    attachError = message;
+    if (attachErrorTimer) clearTimeout(attachErrorTimer);
+    attachErrorTimer = setTimeout(() => {
+      attachError = null;
+      attachErrorTimer = null;
+    }, 4000);
+  }
+
+  function addSavedAttachment(att: ImageAttachment) {
+    attachmentStore.register(att);
+    if (!pendingAttachments.some((a) => a.path === att.path)) {
+      pendingAttachments = [...pendingAttachments, att];
+    }
+  }
+
+  function removePendingAttachment(id: string) {
+    pendingAttachments = pendingAttachments.filter((a) => a.id !== id);
+  }
+
+  function fileToDataUrl(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function attachFileObjects(files: File[]) {
+    const imageFiles = files.filter(
+      (f) => f.type.startsWith('image/') || isImageFilePath(f.name),
+    );
+    if (imageFiles.length === 0) return;
+    attaching = true;
+    try {
+      for (const file of imageFiles) {
+        const dataUrl = await fileToDataUrl(file);
+        const saved = await saveAttachmentBytes({
+          name: file.name || 'captura.png',
+          mime: file.type || undefined,
+          bytesBase64: dataUrl,
+        });
+        addSavedAttachment(saved);
+      }
+    } catch (err) {
+      showAttachError(String(err));
+    } finally {
+      attaching = false;
+    }
+  }
+
+  async function attachFilePaths(paths: string[]) {
+    const imagePaths = paths.filter((p) => isImageFilePath(p));
+    if (imagePaths.length === 0) return;
+    attaching = true;
+    try {
+      for (const path of imagePaths) {
+        const saved = await importAttachmentFile(path);
+        addSavedAttachment(saved);
+      }
+    } catch (err) {
+      showAttachError(String(err));
+    } finally {
+      attaching = false;
+    }
+  }
+
+  async function handlePickImages() {
+    if (attaching) return;
+    try {
+      const paths = await pickImageFiles();
+      if (paths.length > 0) {
+        await attachFilePaths(paths);
+        textareaEl?.focus();
+      }
+    } catch (err) {
+      showAttachError(String(err));
+    }
+  }
+
+  async function handlePaste(e: ClipboardEvent) {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imageFiles: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      await attachFileObjects(imageFiles);
+      return;
+    }
+
+    // Wayland/Hyprland fallback (e.g. grim/slurp -> wl-copy): if WebKitGTK didn't expose image bytes or text
+    const plainText = e.clipboardData?.getData('text/plain') ?? '';
+    if (!plainText) {
+      try {
+        const saved = await readClipboardImage();
+        if (saved) {
+          e.preventDefault();
+          addSavedAttachment(saved);
+        }
+      } catch (err) {
+        showAttachError(String(err));
+      }
+    }
+  }
+
+  function handleComposerDragOver(e: DragEvent) {
+    const hasFiles = e.dataTransfer?.types?.includes('Files');
+    if (!hasFiles) return;
+    e.preventDefault();
+    draggingFiles = true;
+  }
+
+  function handleComposerDragLeave(e: DragEvent) {
+    if (e.currentTarget === e.target) {
+      draggingFiles = false;
+    }
+  }
+
+  async function handleComposerDrop(e: DragEvent) {
+    draggingFiles = false;
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    const hasImages = files.some((f) => f.type.startsWith('image/') || isImageFilePath(f.name));
+    if (!hasImages) return;
+    e.preventDefault();
+    await attachFileObjects(files);
+  }
+
+  onMount(() => {
+    void onWindowDragDrop((ev) => {
+      if (!visible) return;
+      if (ev.type === 'enter') {
+        const hasImages = (ev.paths ?? []).some((p) => isImageFilePath(p));
+        if (hasImages) draggingFiles = true;
+      } else if (ev.type === 'leave') {
+        draggingFiles = false;
+      } else if (ev.type === 'drop') {
+        draggingFiles = false;
+        const paths = (ev.paths ?? []).filter((p) => isImageFilePath(p));
+        if (paths.length > 0) {
+          void attachFilePaths(paths);
+        }
+      }
+    }).then((un) => {
+      unlistenDragDrop = un;
+    });
+  });
+
+  onDestroy(() => {
+    unlistenDragDrop?.();
+    if (attachErrorTimer) clearTimeout(attachErrorTimer);
+  });
 
   let targetBadge = $derived.by(() => {
     if (isTeamMode) {
@@ -439,12 +620,15 @@
 
   async function submitDraft() {
     const value = draft.trim();
-    if (!value || sending) return;
+    const attachmentsToSend = [...pendingAttachments];
+    if ((!value && attachmentsToSend.length === 0) || sending) return;
     clearSuggestions();
     sending = true;
     draft = '';
+    pendingAttachments = [];
+    attachError = null;
     try {
-      await onSendPrompt(value);
+      await onSendPrompt(value, attachmentsToSend);
       await tick();
       if (feedEl) {
         feedEl.scrollTop = feedEl.scrollHeight;
@@ -572,9 +756,9 @@
         {#each tab.messages as msg (msg.id)}
           <article class={['msg', msg.role]}>
             <div class="msg-meta">
-              <span class="msg-role">
+              <span class={['msg-role', msg.role]}>
                 {msg.role === 'user'
-                  ? 'Mente Maestra'
+                  ? 'Tú'
                   : msg.role === 'director'
                     ? 'Director'
                     : 'Relay'}
@@ -587,8 +771,26 @@
             </div>
             {#if msg.role === 'director'}
               <div class="msg-md">{@html renderMarkdown(msg.text)}</div>
-            {:else}
+            {:else if msg.text}
               <p class="msg-text">{msg.text}</p>
+            {/if}
+            {#if msg.attachments && msg.attachments.length > 0}
+              <div class="msg-attachments">
+                {#each msg.attachments as att (att.id)}
+                  <button
+                    type="button"
+                    class="msg-att-thumb"
+                    title={`${att.name} · Clic para ampliar`}
+                    onclick={() => void attachmentStore.openLightbox(att)}
+                  >
+                    {#if attachmentStore.getPreview(att)}
+                      <img src={attachmentStore.getPreview(att) ?? ''} alt={att.name} />
+                    {:else}
+                      <span class="msg-att-fallback">{att.name}</span>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
             {/if}
           </article>
         {/each}
@@ -917,7 +1119,19 @@
     </button>
   </div>
 
-  <div class="composer">
+  <div
+    class={['composer', { 'drag-active': draggingFiles }]}
+    role="presentation"
+    ondragover={handleComposerDragOver}
+    ondragleave={handleComposerDragLeave}
+    ondrop={handleComposerDrop}
+  >
+    {#if draggingFiles}
+      <div class="drop-overlay" aria-hidden="true">
+        Suelta aquí las imágenes o capturas
+      </div>
+    {/if}
+
     {#if suggestions.length > 0}
       <div class="completion-popup" role="listbox" aria-label="Sugerencias de autocompletado">
         {#each suggestions as item, idx (item.value)}
@@ -937,6 +1151,40 @@
       </div>
     {/if}
 
+    {#if pendingAttachments.length > 0}
+      <div class="attachments-strip" aria-label="Imágenes adjuntas">
+        {#each pendingAttachments as att (att.id)}
+          <div class="att-chip">
+            <button
+              type="button"
+              class="att-thumb-btn"
+              title={`${att.name} (${formatAttachmentSize(att.size_bytes)}) · Clic para ampliar`}
+              onclick={() => void attachmentStore.openLightbox(att)}
+            >
+              {#if attachmentStore.getPreview(att)}
+                <img src={attachmentStore.getPreview(att) ?? ''} alt={att.name} />
+              {:else}
+                <span class="att-thumb-fallback">IMG</span>
+              {/if}
+            </button>
+            <button
+              type="button"
+              class="att-remove-btn"
+              title="Quitar imagen"
+              aria-label={`Quitar ${att.name}`}
+              onclick={() => removePendingAttachment(att.id)}
+            >
+              ×
+            </button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    {#if attachError}
+      <div class="attach-error" role="alert">{attachError}</div>
+    {/if}
+
     <textarea
       bind:this={textareaEl}
       class="composer-input"
@@ -949,10 +1197,11 @@
           : targetSlot
             ? targetSlot.kind === 'fish'
               ? `Comando para ${targetBadge.label} (Tab completa fish)…`
-              : `Escribe para ${targetBadge.label} (/ comandos · Tab rutas · @panel)…`
+              : `Escribe para ${targetBadge.label} (/ comandos · Ctrl+V capturas)…`
             : 'Despliega un panel con Ctrl+N o escribe /dual <objetivo>…'}
       oninput={updateAutoSlashMenu}
       onkeydown={handleKeydown}
+      onpaste={handlePaste}
     ></textarea>
 
     <div class="composer-bar">
@@ -999,16 +1248,43 @@
         <span class="shell-hint">Tab: autocompletar</span>
       {/if}
 
-      <button
-        type="button"
-        class="send-btn"
-        disabled={!canSubmitDraft}
-        title="Enviar (Enter)"
-        aria-label="Enviar prompt"
-        onclick={submitDraft}
-      >
-        ↵
-      </button>
+      <div class="composer-actions">
+        <button
+          type="button"
+          class="attach-btn"
+          disabled={attaching}
+          title="Adjuntar imagen o captura (también puedes pegar con Ctrl+V o arrastrar)"
+          aria-label="Adjuntar imagen"
+          onclick={() => void handlePickImages()}
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="3" width="18" height="18" rx="3" />
+            <circle cx="8.5" cy="8.5" r="1.5" />
+            <path d="M21 15l-5-5L5 21" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          class="send-btn"
+          disabled={!canSubmitDraft}
+          title="Enviar (Enter)"
+          aria-label="Enviar prompt"
+          onclick={submitDraft}
+        >
+          ↵
+        </button>
+      </div>
     </div>
   </div>
 </aside>
@@ -1135,28 +1411,47 @@
   .message-list {
     display: flex;
     flex-direction: column;
-    gap: 11px;
+    gap: 9px;
   }
 
   .msg {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    padding-left: 8px;
-    border-left: 2px solid var(--border-strong);
+    gap: 4px;
+    padding: 7px 9px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 75%, transparent);
     animation: relay-item-in 150ms var(--ease-out) both;
   }
 
   .msg.user {
-    border-left-color: var(--primary);
+    border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+    background: color-mix(in srgb, var(--primary-soft) 72%, var(--surface));
   }
 
   .msg.director {
-    border-left-color: var(--tertiary);
+    border-color: color-mix(in srgb, var(--tertiary) 28%, var(--border));
+    border-left: 3px solid var(--tertiary);
+    background: var(--bg);
   }
 
   .msg.director.streaming {
     border-left-color: var(--primary);
+  }
+
+  .msg.system {
+    padding: 5px 8px;
+    border-color: transparent;
+    border-left: 2px solid var(--border-strong);
+    border-radius: 0;
+    background: transparent;
+    opacity: 0.85;
+  }
+
+  .msg.system .msg-text {
+    font-size: 11.5px;
+    color: var(--text-secondary);
   }
 
   .msg-thinking {
@@ -1749,8 +2044,16 @@
   }
 
   .msg-role {
-    font-weight: 600;
+    font-weight: 650;
     color: var(--text-secondary);
+  }
+
+  .msg-role.user {
+    color: var(--primary);
+  }
+
+  .msg-role.director {
+    color: var(--tertiary);
   }
 
   .msg-target {
@@ -2146,5 +2449,175 @@
   .send-btn:disabled {
     opacity: 0.42;
     cursor: default;
+  }
+
+  .composer-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .attach-btn {
+    width: 26px;
+    height: 25px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text-secondary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition:
+      border-color var(--transition-fast),
+      background var(--transition-fast),
+      color var(--transition-fast);
+  }
+
+  .attach-btn:hover:not(:disabled) {
+    border-color: var(--border-strong);
+    background: var(--surface-hover);
+    color: var(--primary);
+  }
+
+  .attach-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+
+  .composer.drag-active {
+    position: relative;
+  }
+
+  .drop-overlay {
+    position: absolute;
+    inset: 4px;
+    z-index: 40;
+    border-radius: var(--radius-sm);
+    border: 1.5px dashed var(--primary);
+    background: color-mix(in srgb, var(--surface) 88%, var(--primary) 12%);
+    backdrop-filter: blur(6px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--primary);
+    pointer-events: none;
+  }
+
+  .attachments-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .att-chip {
+    position: relative;
+    width: 50px;
+    height: 44px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    overflow: hidden;
+  }
+
+  .att-thumb-btn {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .att-thumb-btn img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .att-thumb-fallback {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--muted);
+  }
+
+  .att-remove-btn {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--bg) 82%, rgba(0, 0, 0, 0.72));
+    color: var(--text);
+    font-size: 11px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.85;
+    transition: opacity var(--transition-fast), background var(--transition-fast);
+  }
+
+  .att-remove-btn:hover {
+    opacity: 1;
+    background: var(--danger);
+    color: #fff;
+  }
+
+  .attach-error {
+    margin-bottom: 6px;
+    padding: 4px 7px;
+    border-radius: var(--radius-sm);
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    font-size: 11px;
+    color: var(--danger);
+  }
+
+  .msg-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+  }
+
+  .msg-att-thumb {
+    width: 68px;
+    height: 50px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    overflow: hidden;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: border-color var(--transition-fast), transform var(--transition-fast);
+  }
+
+  .msg-att-thumb:hover {
+    border-color: var(--primary);
+    transform: translateY(-1px);
+  }
+
+  .msg-att-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  .msg-att-fallback {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: var(--muted);
+    padding: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>
