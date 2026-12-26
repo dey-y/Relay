@@ -8,6 +8,8 @@
   <strong>Orquestador de escritorio nativo (BYOS) para trabajar y colaborar en vivo con Antigravity (<code>agy</code>), Codex (<code>codex</code>) y terminales <code>fish</code> en NixOS + Hyprland.</strong>
 </p>
 
+> **Nota sobre el desarrollo:** Este proyecto fue **desarrollado íntegramente con inteligencia artificial**, diseñado, dirigido y validado en vivo mediante agentes de IA.
+
 ---
 
 ## ¿Por qué nace Relay?
