@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -34,8 +34,8 @@ pub struct AgentDefaults {
 pub fn load_agent_defaults() -> AgentDefaults {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
 
-    // 1. Codex defaults from ~/.codex/config.toml
-    let mut codex_model = "gpt-5.6-luna".to_string();
+    // 1. Codex defaults from ~/.codex/config.toml + dynamic discovery (`codex app-server` -> `models_cache.json`)
+    let mut configured_codex_model: Option<String> = None;
     let mut codex_effort = "medium".to_string();
     if let Ok(raw) = fs::read_to_string(home.join(".codex/config.toml")) {
         for line in raw.lines() {
@@ -45,7 +45,7 @@ pub fn load_agent_defaults() -> AgentDefaults {
             }
             if let Some(rest) = trimmed.strip_prefix("model") {
                 if let Some(val) = parse_toml_string_rhs(rest) {
-                    codex_model = val;
+                    configured_codex_model = Some(val);
                 }
             } else if let Some(rest) = trimmed.strip_prefix("model_reasoning_effort") {
                 if let Some(val) = parse_toml_string_rhs(rest) {
@@ -55,23 +55,25 @@ pub fn load_agent_defaults() -> AgentDefaults {
         }
     }
 
-    let mut codex_models = vec![
-        ModelChoice {
-            id: codex_model.clone(),
-            label: codex_model.clone(),
-            effort: None,
-        },
-        ModelChoice {
-            id: "gpt-5.4".to_string(),
-            label: "gpt-5.4".to_string(),
-            effort: None,
-        },
-        ModelChoice {
-            id: "o3".to_string(),
-            label: "o3".to_string(),
-            effort: None,
-        },
-    ];
+    // Query Codex and Agy model lists in parallel to halve startup latency.
+    let agy_handle = thread::spawn(fetch_agy_models);
+    let (mut codex_models, discovered_default) = fetch_codex_models(&home);
+    let codex_model = configured_codex_model
+        .or(discovered_default)
+        .or_else(|| codex_models.first().map(|m| m.id.clone()))
+        .unwrap_or_else(|| "gpt-6.3-astra".to_string());
+
+    if !codex_models.iter().any(|m| m.id == codex_model) {
+        codex_models.insert(
+            0,
+            ModelChoice {
+                id: codex_model.clone(),
+                label: codex_model.clone(),
+                effort: None,
+            },
+        );
+    }
+
     // Deduplicate codex models preserving order
     let mut seen_codex = std::collections::HashSet::new();
     codex_models.retain(|m| seen_codex.insert(m.id.clone()));
@@ -88,7 +90,7 @@ pub fn load_agent_defaults() -> AgentDefaults {
         }
     }
 
-    let agy_models = fetch_agy_models();
+    let agy_models = agy_handle.join().unwrap_or_default();
     let (agy_model, agy_model_label, agy_effort) =
         resolve_agy_default(&agy_setting_label, &agy_models);
 
@@ -117,6 +119,190 @@ fn parse_toml_string_rhs(rest: &str) -> Option<String> {
         None
     } else {
         Some(unquoted.to_string())
+    }
+}
+
+fn fetch_codex_models(home: &std::path::Path) -> (Vec<ModelChoice>, Option<String>) {
+    let cache_path = home.join(".codex/models_cache.json");
+    let cache_is_fresh = fs::metadata(&cache_path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|mtime| mtime.elapsed().ok())
+        .is_some_and(|age| age < Duration::from_secs(6 * 3600));
+
+    if cache_is_fresh {
+        if let Ok(raw) = fs::read_to_string(&cache_path) {
+            let cached = parse_codex_models_cache(&raw);
+            if !cached.is_empty() {
+                return (cached, None);
+            }
+        }
+    }
+
+    if let Some((models, default_id)) = fetch_codex_models_via_app_server() {
+        if !models.is_empty() {
+            return (models, default_id);
+        }
+    }
+
+    if let Ok(raw) = fs::read_to_string(&cache_path) {
+        let cached = parse_codex_models_cache(&raw);
+        if !cached.is_empty() {
+            return (cached, None);
+        }
+    }
+
+    (Vec::new(), None)
+}
+
+fn fetch_codex_models_via_app_server() -> Option<(Vec<ModelChoice>, Option<String>)> {
+    let mut child = Command::new("codex")
+        .arg("app-server")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+
+    let mut stdin = child.stdin.take()?;
+    let stdout = child.stdout.take()?;
+
+    let init_payload = concat!(
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"relay","version":"0.4"}}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
+        "\n",
+        r#"{"jsonrpc":"2.0","id":2,"method":"model/list","params":{"includeHidden":false}}"#,
+        "\n"
+    );
+    if stdin.write_all(init_payload.as_bytes()).is_err() || stdin.flush().is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return None;
+    }
+
+    let (tx, rx) = mpsc::channel::<Option<(Vec<ModelChoice>, Option<String>)>>();
+    thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || !trimmed.starts_with('{') {
+                continue;
+            }
+            let Ok(val) = serde_json::from_str::<Value>(trimmed) else {
+                continue;
+            };
+            if val.get("id").and_then(|v| v.as_u64()) == Some(2) {
+                let parsed = parse_codex_app_server_models(&val);
+                let _ = tx.send(Some(parsed));
+                return;
+            }
+        }
+        let _ = tx.send(None);
+    });
+
+    let result = rx
+        .recv_timeout(Duration::from_secs(4))
+        .ok()
+        .flatten();
+
+    drop(stdin);
+    let _ = child.kill();
+    let _ = child.wait();
+
+    result
+}
+
+fn parse_codex_app_server_models(val: &Value) -> (Vec<ModelChoice>, Option<String>) {
+    let mut models = Vec::new();
+    let mut default_id = None;
+    let Some(items) = val.pointer("/result/data").and_then(|v| v.as_array()) else {
+        return (models, default_id);
+    };
+
+    for item in items {
+        if item.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let Some(id) = item
+            .get("model")
+            .or_else(|| item.get("id"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let label = item
+            .get("displayName")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+
+        if item
+            .get("isDefault")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+            && default_id.is_none()
+        {
+            default_id = Some(id.to_string());
+        }
+
+        models.push(ModelChoice {
+            id: id.to_string(),
+            label: label.to_string(),
+            effort: None,
+        });
+    }
+
+    (models, default_id)
+}
+
+fn parse_codex_models_cache(raw: &str) -> Vec<ModelChoice> {
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(items) = val.get("models").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+
+    let mut listed = Vec::new();
+    let mut all = Vec::new();
+    for item in items {
+        let Some(slug) = item
+            .get("slug")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let label = item
+            .get("display_name")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(slug);
+        let choice = ModelChoice {
+            id: slug.to_string(),
+            label: label.to_string(),
+            effort: None,
+        };
+        let visibility = item
+            .get("visibility")
+            .and_then(|v| v.as_str())
+            .unwrap_or("list");
+        if visibility.eq_ignore_ascii_case("list") {
+            listed.push(choice.clone());
+        }
+        all.push(choice);
+    }
+
+    if listed.is_empty() {
+        all
+    } else {
+        listed
     }
 }
 
@@ -1310,5 +1496,45 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn parses_codex_app_server_model_list_and_filters_hidden() {
+        let payload: Value = serde_json::from_str(
+            r#"{
+              "id": 2,
+              "result": {
+                "data": [
+                  {"id":"gpt-6.3-astra","model":"gpt-6.3-astra","displayName":"GPT-6.3-Astra","hidden":false,"isDefault":true},
+                  {"id":"gpt-6.2-sol","model":"gpt-6.2-sol","displayName":"GPT-6.2-Sol","hidden":false,"isDefault":false},
+                  {"id":"codex-auto-review","model":"codex-auto-review","displayName":"Codex Auto Review","hidden":true,"isDefault":false}
+                ]
+              }
+            }"#,
+        )
+        .unwrap();
+
+        let (models, default_id) = parse_codex_app_server_models(&payload);
+        assert_eq!(default_id.as_deref(), Some("gpt-6.3-astra"));
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "gpt-6.3-astra");
+        assert_eq!(models[0].label, "GPT-6.3-Astra");
+        assert_eq!(models[1].id, "gpt-6.2-sol");
+    }
+
+    #[test]
+    fn parses_codex_models_cache_visibility_list() {
+        let raw = r#"{
+          "models": [
+            {"slug":"gpt-reserve","display_name":"GPT-Reserve","visibility":"hide"},
+            {"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","visibility":"list"},
+            {"slug":"gpt-5.6-luna","display_name":"GPT-5.6-Luna","visibility":"list"}
+          ]
+        }"#;
+        let models = parse_codex_models_cache(raw);
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "gpt-6.3-astra");
+        assert_eq!(models[0].label, "GPT-6.3-Astra");
+        assert_eq!(models[1].id, "gpt-5.6-luna");
     }
 }

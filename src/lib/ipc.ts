@@ -329,6 +329,11 @@ export async function exportSessionToVault(logPath: string, topic: string): Prom
   return invoke<string>('export_session_to_vault', { logPath, topic });
 }
 
+export async function deleteHistorySession(logPath: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  return invoke<void>('delete_history_session', { logPath });
+}
+
 export async function saveRelaySession(session: RelaySessionSnapshot): Promise<void> {
   if (!isTauriRuntime()) return;
   return invoke('save_relay_session', { session });

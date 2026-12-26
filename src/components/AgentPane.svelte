@@ -185,6 +185,10 @@
     return list;
   });
 
+  function isModelSelected(m: ModelChoice): boolean {
+    return slot.modelId === m.id || slot.modelLabel.toLowerCase() === m.label.toLowerCase();
+  }
+
   function handleWindowClick(e: MouseEvent) {
     const el = e.target as HTMLElement | null;
     if (!el?.closest('.model-anchor')) {
@@ -316,14 +320,14 @@
                 {#each uniqueModels as m (m.id)}
                   <button
                     type="button"
-                    class={['model-opt', { selected: slot.modelLabel.toLowerCase() === m.label.toLowerCase() }]}
+                    class={['model-opt', { selected: isModelSelected(m) }]}
                     onclick={() => {
                       onSelectModelEffort(m.id, m.label, slot.effort);
                       modelMenuOpen = false;
                     }}
                   >
                     <span>{m.label}</span>
-                    {#if slot.modelLabel.toLowerCase() === m.label.toLowerCase()}
+                    {#if isModelSelected(m)}
                       <span class="check">✓</span>
                     {/if}
                   </button>

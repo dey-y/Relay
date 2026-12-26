@@ -1,10 +1,111 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024; // 25 MiB
+const CLIPBOARD_CMD_TIMEOUT: Duration = Duration::from_millis(2500);
+
+fn run_command_capture_with_timeout(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("No se pudo ejecutar {program}: {e}"))?;
+
+    let mut stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| format!("Sin stdout para {program}"))?;
+
+    let reader = thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("Tiempo de espera agotado ejecutando {program}."));
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Error esperando a {program}: {e}"));
+            }
+        }
+    };
+
+    let output = reader.join().unwrap_or_default();
+    if status.success() {
+        Ok(output)
+    } else {
+        Err(format!("{program} finalizó con código {:?}", status.code()))
+    }
+}
+
+fn run_command_stdin_with_timeout(
+    program: &str,
+    args: &[&str],
+    input: &[u8],
+    timeout: Duration,
+) -> Result<(), String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("No se pudo ejecutar {program}: {e}"))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input);
+    }
+
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("{program} finalizó con código {:?}", status.code()))
+                };
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("Tiempo de espera agotado ejecutando {program}."));
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("Error esperando a {program}: {e}"));
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedAttachment {
@@ -206,12 +307,14 @@ pub fn import_attachment_file(source_path: String) -> Result<SavedAttachment, St
 }
 
 pub fn read_clipboard_image() -> Result<Option<SavedAttachment>, String> {
-    let list_out = match Command::new("wl-paste").arg("--list-types").output() {
-        Ok(out) if out.status.success() => out,
-        _ => return Ok(None),
-    };
+    let list_bytes =
+        match run_command_capture_with_timeout("wl-paste", &["--list-types"], CLIPBOARD_CMD_TIMEOUT)
+        {
+            Ok(bytes) => bytes,
+            Err(_) => return Ok(None),
+        };
 
-    let types_str = String::from_utf8_lossy(&list_out.stdout);
+    let types_str = String::from_utf8_lossy(&list_bytes);
     let preferred = ["image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"];
     let chosen_mime = preferred
         .iter()
@@ -222,18 +325,19 @@ pub fn read_clipboard_image() -> Result<Option<SavedAttachment>, String> {
         return Ok(None);
     };
 
-    let img_out = Command::new("wl-paste")
-        .args(["--no-newline", "--type", mime])
-        .output()
-        .map_err(|e| format!("Error ejecutando wl-paste: {e}"))?;
+    let img_bytes = run_command_capture_with_timeout(
+        "wl-paste",
+        &["--no-newline", "--type", mime],
+        CLIPBOARD_CMD_TIMEOUT,
+    )?;
 
-    if !img_out.status.success() || img_out.stdout.is_empty() {
+    if img_bytes.is_empty() {
         return Ok(None);
     }
 
     let ext = extension_from_mime(mime);
     let saved = persist_bytes(
-        &img_out.stdout,
+        &img_bytes,
         Some(&format!("captura.{ext}")),
         Some(mime),
     )?;
@@ -241,49 +345,35 @@ pub fn read_clipboard_image() -> Result<Option<SavedAttachment>, String> {
 }
 
 pub fn read_clipboard_text() -> Result<String, String> {
-    if let Ok(out) = Command::new("wl-paste").arg("--no-newline").output() {
-        if out.status.success() {
-            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
-        }
-    }
-    if let Ok(out) = Command::new("xclip")
-        .args(["-selection", "clipboard", "-o"])
-        .output()
+    if let Ok(bytes) =
+        run_command_capture_with_timeout("wl-paste", &["--no-newline"], CLIPBOARD_CMD_TIMEOUT)
     {
-        if out.status.success() {
-            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
-        }
+        return Ok(String::from_utf8_lossy(&bytes).into_owned());
+    }
+    if let Ok(bytes) = run_command_capture_with_timeout(
+        "xclip",
+        &["-selection", "clipboard", "-o"],
+        CLIPBOARD_CMD_TIMEOUT,
+    ) {
+        return Ok(String::from_utf8_lossy(&bytes).into_owned());
     }
     Ok(String::new())
 }
 
 pub fn write_clipboard_text(text: String) -> Result<(), String> {
-    use std::io::Write;
-    use std::process::Stdio;
-
-    if let Ok(mut child) = Command::new("wl-copy")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+    if run_command_stdin_with_timeout("wl-copy", &[], text.as_bytes(), CLIPBOARD_CMD_TIMEOUT)
+        .is_ok()
     {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        let _ = child.wait();
         return Ok(());
     }
-    if let Ok(mut child) = Command::new("xclip")
-        .args(["-selection", "clipboard"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+    if run_command_stdin_with_timeout(
+        "xclip",
+        &["-selection", "clipboard"],
+        text.as_bytes(),
+        CLIPBOARD_CMD_TIMEOUT,
+    )
+    .is_ok()
     {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        let _ = child.wait();
         return Ok(());
     }
     Err("No se encontró wl-copy ni xclip para copiar al portapapeles.".to_string())
@@ -394,5 +484,12 @@ mod tests {
         assert_eq!(sniff_mime(b"\x89PNG\r\n\x1a\nxxxx"), Some("image/png"));
         assert_eq!(sniff_mime(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("image/jpeg"));
         assert_eq!(sniff_mime(b"RIFF\x00\x00\x00\x00WEBP"), Some("image/webp"));
+    }
+
+    #[test]
+    fn command_timeout_aborts_hung_process() {
+        let err = run_command_capture_with_timeout("sleep", &["5"], Duration::from_millis(80))
+            .expect_err("hung process should time out");
+        assert!(err.contains("Tiempo de espera agotado"));
     }
 }

@@ -119,13 +119,20 @@ fn kill_pty(state: State<'_, AppState>, pty_id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn complete_input(kind: AgentKind, cwd: String, input: String) -> CompletionResponse {
-    complete::complete_input(kind, &cwd, &input)
+async fn complete_input(kind: AgentKind, cwd: String, input: String) -> CompletionResponse {
+    tauri::async_runtime::spawn_blocking(move || complete::complete_input(kind, &cwd, &input))
+        .await
+        .unwrap_or(CompletionResponse {
+            replacement_start: 0,
+            items: Vec::new(),
+        })
 }
 
 #[tauri::command]
-fn get_agent_defaults() -> AgentDefaults {
-    agents::load_agent_defaults()
+async fn get_agent_defaults() -> Result<AgentDefaults, String> {
+    tauri::async_runtime::spawn_blocking(agents::load_agent_defaults)
+        .await
+        .map_err(|e| format!("Error cargando modelos disponibles: {e}"))
 }
 
 #[tauri::command]
@@ -176,37 +183,51 @@ fn run_agent_turn(
 }
 
 #[tauri::command]
-fn save_attachment_bytes(
+async fn save_attachment_bytes(
     name: Option<String>,
     mime: Option<String>,
     bytes_base64: String,
 ) -> Result<SavedAttachment, String> {
-    attachments::save_attachment_bytes(name, mime, bytes_base64)
+    tauri::async_runtime::spawn_blocking(move || {
+        attachments::save_attachment_bytes(name, mime, bytes_base64)
+    })
+    .await
+    .map_err(|e| format!("Error guardando adjunto: {e}"))?
 }
 
 #[tauri::command]
-fn import_attachment_file(source_path: String) -> Result<SavedAttachment, String> {
-    attachments::import_attachment_file(source_path)
+async fn import_attachment_file(source_path: String) -> Result<SavedAttachment, String> {
+    tauri::async_runtime::spawn_blocking(move || attachments::import_attachment_file(source_path))
+        .await
+        .map_err(|e| format!("Error importando adjunto: {e}"))?
 }
 
 #[tauri::command]
-fn read_clipboard_image() -> Result<Option<SavedAttachment>, String> {
-    attachments::read_clipboard_image()
+async fn read_clipboard_image() -> Result<Option<SavedAttachment>, String> {
+    tauri::async_runtime::spawn_blocking(attachments::read_clipboard_image)
+        .await
+        .map_err(|e| format!("Error leyendo imagen del portapapeles: {e}"))?
 }
 
 #[tauri::command]
-fn read_clipboard_text() -> Result<String, String> {
-    attachments::read_clipboard_text()
+async fn read_clipboard_text() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(attachments::read_clipboard_text)
+        .await
+        .map_err(|e| format!("Error leyendo texto del portapapeles: {e}"))?
 }
 
 #[tauri::command]
-fn write_clipboard_text(text: String) -> Result<(), String> {
-    attachments::write_clipboard_text(text)
+async fn write_clipboard_text(text: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || attachments::write_clipboard_text(text))
+        .await
+        .map_err(|e| format!("Error escribiendo en el portapapeles: {e}"))?
 }
 
 #[tauri::command]
-fn read_attachment_data_url(path: String) -> Result<String, String> {
-    attachments::read_attachment_data_url(path)
+async fn read_attachment_data_url(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || attachments::read_attachment_data_url(path))
+        .await
+        .map_err(|e| format!("Error leyendo adjunto: {e}"))?
 }
 
 #[tauri::command]
@@ -240,8 +261,17 @@ fn read_history_session(log_path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn export_session_to_vault(log_path: String, topic: String) -> Result<String, String> {
-    SessionLogger::export_to_vault(&log_path, &topic)
+async fn export_session_to_vault(log_path: String, topic: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || SessionLogger::export_to_vault(&log_path, &topic))
+        .await
+        .map_err(|e| format!("Error exportando sesión a MyVault: {e}"))?
+}
+
+#[tauri::command]
+async fn delete_history_session(log_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || SessionLogger::delete_session(&log_path))
+        .await
+        .map_err(|e| format!("Error eliminando sesión: {e}"))?
 }
 
 #[tauri::command]
@@ -422,6 +452,7 @@ pub fn run() {
             list_history_sessions,
             read_history_session,
             export_session_to_vault,
+            delete_history_session,
             load_config,
             save_config,
             get_quotas_snapshot,

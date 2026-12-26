@@ -22,14 +22,38 @@ chmod +x "$BIN_STORE/relay.new"
 mv -f "$BIN_STORE/relay.new" "$BIN_STORE/relay"
 
 echo "[3/4] Generando lanzador nativo con entorno Nix en $WRAPPER_BIN..."
+# Registrar GC root del entorno runtime para que nix-collect-garbage no elimine
+# glib-networking ni los esquemas GTK/GSettings mientras Relay esté instalado.
+nix develop --profile "$HOME/.local/share/relay/runtime-env-profile" "$REPO_DIR" -c true >/dev/null 2>&1 || true
+
 GIO_MODS="$(nix develop -c bash -c 'printf %s "${GIO_EXTRA_MODULES:-}"')"
-NIX_XDG="$(nix develop -c bash -c 'printf %s "${XDG_DATA_DIRS:-}"')"
+RAW_NIX_XDG="$(nix develop -c bash -c 'printf %s "${XDG_DATA_DIRS:-}"')"
+
+# Filtrar y deduplicar XDG_DATA_DIRS para evitar escanear ~80 rutas -dev al arrancar.
+declare -A seen_xdg=()
+filtered_xdg=()
+IFS=':' read -r -a xdg_parts <<< "$RAW_NIX_XDG"
+for dir in "${xdg_parts[@]}"; do
+  [[ -n "$dir" && -z "${seen_xdg[$dir]:-}" ]] || continue
+  case "$dir" in
+    *gsettings-schemas*|*gtk+3-*/share|*gtk4-*/share|*hicolor-icon-theme*|*adwaita-icon-theme*)
+      seen_xdg["$dir"]=1
+      filtered_xdg+=("$dir")
+      ;;
+  esac
+done
+NIX_XDG=""
+if [[ ${#filtered_xdg[@]} -gt 0 ]]; then
+  NIX_XDG="$(IFS=:; echo "${filtered_xdg[*]}")"
+fi
 
 cat > "$WRAPPER_BIN" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 export GIO_EXTRA_MODULES="${GIO_MODS}"
-export XDG_DATA_DIRS="${NIX_XDG}:\${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+if [[ -n "${NIX_XDG}" ]]; then
+  export XDG_DATA_DIRS="${NIX_XDG}:\${XDG_DATA_DIRS:-/run/current-system/sw/share}"
+fi
 export PATH="\$HOME/.gemini/antigravity/bin:\$HOME/.config/Antigravity/bin:\$HOME/.local/bin:\$HOME/.nix-profile/bin:/etc/profiles/per-user/\$USER/bin:/run/current-system/sw/bin:\$PATH"
 exec "$BIN_STORE/relay" "\$@"
 EOF

@@ -116,13 +116,15 @@ function makeSlot(
 ): TerminalSlot {
   const isAgy = kind === 'agy';
   const isCodex = kind === 'codex';
+  const codexLabel =
+    defaults.codex_models.find((m) => m.id === defaults.codex_model)?.label ?? defaults.codex_model;
   return {
     slotId: makeId(`pane-${kind}`),
     kind,
     ptyId: null,
     sessionId: null,
     modelId: isAgy ? defaults.agy_model : isCodex ? defaults.codex_model : '',
-    modelLabel: isAgy ? defaults.agy_model_label : isCodex ? defaults.codex_model : '',
+    modelLabel: isAgy ? defaults.agy_model_label : isCodex ? codexLabel : '',
     effort: normalizeEffort(isAgy ? defaults.agy_effort : isCodex ? defaults.codex_effort : 'medium'),
     cwd,
     displayCwd: `${folderBasename(cwd)}/`,

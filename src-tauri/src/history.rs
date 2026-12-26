@@ -163,17 +163,47 @@ impl SessionLogger {
         out
     }
 
-    pub fn read_session_log(log_path: &str) -> Result<String, String> {
-        let path = PathBuf::from(log_path);
+    fn validate_session_log_path(log_path: &str) -> Result<PathBuf, String> {
         let root = Self::sessions_root();
-        if !path.starts_with(&root) {
+        let canonical_root = fs::canonicalize(&root).unwrap_or(root);
+        let candidate = fs::canonicalize(log_path)
+            .map_err(|e| format!("No se pudo resolver la ruta de historial: {e}"))?;
+        if !candidate.starts_with(&canonical_root) {
             return Err("Ruta de historial fuera de ~/.local/share/relay/sessions".to_string());
         }
+        Ok(candidate)
+    }
+
+    pub fn read_session_log(log_path: &str) -> Result<String, String> {
+        let path = Self::validate_session_log_path(log_path)?;
         fs::read_to_string(&path).map_err(|e| format!("No se pudo leer el historial: {e}"))
     }
 
+    pub fn delete_session(log_path: &str) -> Result<(), String> {
+        let path = Self::validate_session_log_path(log_path)?;
+        let jsonl_path = path.with_extension("jsonl");
+        if path.is_file() {
+            fs::remove_file(&path)
+                .map_err(|e| format!("No se pudo eliminar el archivo .log: {e}"))?;
+        }
+        if jsonl_path.is_file() {
+            let _ = fs::remove_file(&jsonl_path);
+        }
+        if let Some(parent) = path.parent() {
+            let is_empty = fs::read_dir(parent)
+                .map(|mut d| d.next().is_none())
+                .unwrap_or(false);
+            if is_empty {
+                let _ = fs::remove_dir(parent);
+            }
+        }
+        Ok(())
+    }
+
     pub fn export_to_vault(log_path: &str, topic: &str) -> Result<String, String> {
-        let content = Self::read_session_log(log_path)?;
+        let validated_path = Self::validate_session_log_path(log_path)?;
+        let content = fs::read_to_string(&validated_path)
+            .map_err(|e| format!("No se pudo leer el historial: {e}"))?;
         let date = local_date();
         let clean_topic = slugify_title(topic);
         if clean_topic.is_empty() {
@@ -188,21 +218,49 @@ impl SessionLogger {
             ));
         }
 
-        let dest = vault_dir.join(format!("{date}_{clean_topic}.md"));
+        let project_slug = validated_path
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("");
+        let target_dir = resolve_vault_project_subdir(&vault_dir, project_slug);
+        let _ = fs::create_dir_all(&target_dir);
+
+        let dest = target_dir.join(format!("{date}_{clean_topic}.md"));
         let title_human = topic.trim();
 
         let md = format!(
-            "---\nfecha: {date}\n---\n\n# {date} — {title_human}\n\n## 1. Objetivo y contexto inicial\nSesión destilada desde el historial de **Relay** (`{}`).\n\n## 2. Desarrollo cronológico y puntos debatidos\n```text\n{}\n```\n\n## 3. Decisiones tomadas (con alternativas y motivo)\n- *(Completar o ajustar si hubo decisiones clave de arquitectura en esta sesión).*\n\n## 4. Cambios técnicos concretos\n- Archivo fuente de trazas: `{log_path}`\n\n## 5. Próximos pasos / Pendientes\n- [ ] Revisar entregables generados en la sesión.\n",
-            Path::new(log_path)
+            "---\nfecha: {date}\n---\n\n# {date} — {title_human}\n\n## 1. Objetivo y contexto inicial\nSesión destilada desde el historial de **Relay** (`{}`).\n\n## 2. Desarrollo cronológico y puntos debatidos\n```text\n{}\n```\n\n## 3. Decisiones tomadas (con alternativas y motivo)\n- *(Completar o ajustar si hubo decisiones clave de arquitectura en esta sesión).*\n\n## 4. Cambios técnicos concretos\n- Archivo fuente de trazas: `{}`\n\n## 5. Próximos pasos / Pendientes\n- [ ] Revisar entregables generados en la sesión.\n",
+            validated_path
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or("sesion.log"),
-            content.trim()
+            content.trim(),
+            validated_path.display()
         );
 
         fs::write(&dest, md).map_err(|e| format!("No se pudo escribir en MyVault: {e}"))?;
         Ok(dest.to_string_lossy().into_owned())
     }
+}
+
+fn resolve_vault_project_subdir(vault_conversations: &Path, project_slug: &str) -> PathBuf {
+    let needle = slugify(project_slug);
+    if needle.is_empty() {
+        return vault_conversations.to_path_buf();
+    }
+    if let Ok(entries) = fs::read_dir(vault_conversations) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if slugify(&name) == needle {
+                    return path;
+                }
+            }
+        }
+    }
+    vault_conversations.to_path_buf()
 }
 
 fn slugify(raw: &str) -> String {

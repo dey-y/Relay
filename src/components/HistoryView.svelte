@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import {
+    deleteHistorySession,
     exportSessionToVault,
     listHistorySessions,
     readHistorySession,
@@ -20,6 +21,8 @@
   let loadingLog = $state(false);
   let topicInput = $state('');
   let exporting = $state(false);
+  let deleting = $state(false);
+  let confirmDeleteId = $state<string | null>(null);
   let exportSuccessPath = $state<string | null>(null);
   let exportError = $state<string | null>(null);
 
@@ -53,6 +56,7 @@
   async function selectSession(session: SessionSummary) {
     selectedId = session.id;
     topicInput = defaultTopicFor(session);
+    confirmDeleteId = null;
     exportSuccessPath = null;
     exportError = null;
     loadingLog = true;
@@ -98,6 +102,26 @@
       exportError = String(err);
     } finally {
       exporting = false;
+    }
+  }
+
+  async function handleDeleteSession() {
+    if (!selectedSession || deleting) return;
+    if (confirmDeleteId !== selectedSession.id) {
+      confirmDeleteId = selectedSession.id;
+      return;
+    }
+    deleting = true;
+    exportError = null;
+    exportSuccessPath = null;
+    try {
+      await deleteHistorySession(selectedSession.log_path);
+      confirmDeleteId = null;
+      await refreshList();
+    } catch (err) {
+      exportError = String(err);
+    } finally {
+      deleting = false;
     }
   }
 
@@ -182,6 +206,19 @@
             onclick={() => void handleExportToVault()}
           >
             {exporting ? 'Guardando…' : 'Guardar resumen en MyVault'}
+          </button>
+          <button
+            type="button"
+            class={['delete-btn', { confirming: confirmDeleteId === selectedSession.id }]}
+            disabled={deleting}
+            title="Eliminar esta sesión local (.log y .jsonl)"
+            onclick={() => void handleDeleteSession()}
+          >
+            {deleting
+              ? 'Borrando…'
+              : confirmDeleteId === selectedSession.id
+                ? '¿Confirmar borrado?'
+                : 'Eliminar'}
           </button>
         </div>
       </header>
@@ -453,6 +490,36 @@
   }
 
   .export-btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .delete-btn {
+    padding: 6px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+  }
+
+  .delete-btn:hover {
+    background: var(--error-soft);
+    border-color: var(--error);
+    color: var(--error);
+  }
+
+  .delete-btn.confirming {
+    background: var(--error-soft);
+    border-color: var(--error);
+    color: var(--error);
+    font-weight: 600;
+  }
+
+  .delete-btn:disabled {
     opacity: 0.5;
     cursor: default;
   }
