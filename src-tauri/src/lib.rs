@@ -340,8 +340,8 @@ async fn cleanup_worktrees(session: WorktreeSession) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn save_relay_session(session: serde_json::Value) -> Result<(), String> {
-    sessions::save_relay_session(session)
+fn save_relay_session(state: State<'_, AppState>, session: serde_json::Value) -> Result<(), String> {
+    state.history.save_chat(session)
 }
 
 #[tauri::command]
@@ -360,8 +360,8 @@ fn rename_relay_session(project: String, session_id: String, title: String) -> R
 }
 
 #[tauri::command]
-fn delete_relay_session(project: String, session_id: String) -> Result<(), String> {
-    sessions::delete_relay_session(project, session_id)
+fn delete_relay_session(state: State<'_, AppState>, project: String, session_id: String) -> Result<(), String> {
+    state.history.delete_chat(project, session_id)
 }
 
 #[tauri::command]

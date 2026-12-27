@@ -191,8 +191,10 @@
       if (openTab) openTab.title = title;
       void renameRelaySession(projectId, sessionId, title).then(() => appState.loadProjects());
     }}
-    onDeleteSession={(projectId, sessionId) => {
-      void deleteRelaySession(projectId, sessionId).then(() => appState.loadProjects());
+    onDeleteSession={async (projectId, sessionId) => {
+      await deleteRelaySession(projectId, sessionId);
+      await appState.closeTab(sessionId);
+      await appState.loadProjects();
     }}
     onRemoveProject={(projectId) => {
       void removePinnedProject(projectId).then(() => appState.loadProjects());

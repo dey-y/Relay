@@ -26,7 +26,7 @@ struct OpenSessionLog {
 
 #[derive(Clone, Default)]
 pub struct SessionLogger {
-    active: Arc<Mutex<HashMap<String, OpenSessionLog>>>,
+    active: Arc<Mutex<HashMap<String, Option<OpenSessionLog>>>>,
 }
 
 impl SessionLogger {
@@ -39,6 +39,38 @@ impl SessionLogger {
         crate::config::resolved_vault_path().join("03_Conversaciones")
     }
 
+    // A None entry blocks late events and pending autosaves until Relay exits.
+    pub fn save_chat(&self, session: serde_json::Value) -> Result<(), String> {
+        let guard = self
+            .active
+            .lock()
+            .map_err(|_| "Mutex historial bloqueado")?;
+        if let Some(id) = session["id"].as_str() {
+            if matches!(guard.get(id), Some(None)) {
+                return Ok(());
+            }
+        }
+        crate::sessions::save_relay_session(session)
+    }
+
+    pub fn delete_chat(&self, project: String, id: String) -> Result<(), String> {
+        let mut guard = self
+            .active
+            .lock()
+            .map_err(|_| "Mutex historial bloqueado")?;
+        let chat = crate::sessions::load_relay_session(project.clone(), id.clone())?;
+        if chat["id"].as_str() != Some(&id) || !id.starts_with("tab-") {
+            return Err("Identificador de chat inválido".into());
+        }
+        let workspace = chat["project_path"].as_str().unwrap_or_default();
+        remove_chat_logs(&Self::sessions_root(), &id, workspace)?;
+        let result = crate::sessions::delete_relay_session(project.clone(), id.clone());
+        if result.is_ok() || !crate::sessions::session_file(&project, &id).exists() {
+            guard.insert(id, None);
+        }
+        result
+    }
+
     pub fn log_event(
         &self,
         tab_id: &str,
@@ -48,8 +80,11 @@ impl SessionLogger {
         summary: &str,
         details: Option<&str>,
     ) -> Result<(), String> {
-        let mut guard = self.active.lock().map_err(|_| "Mutex historial bloqueado")?;
-        let entry = guard.entry(tab_id.to_string()).or_insert_with(|| {
+        let mut guard = self
+            .active
+            .lock()
+            .map_err(|_| "Mutex historial bloqueado")?;
+        let Some(entry) = guard.entry(tab_id.to_string()).or_insert_with(|| {
             let slug = slugify(
                 Path::new(workspace)
                     .file_name()
@@ -59,23 +94,27 @@ impl SessionLogger {
             let dir = Self::sessions_root().join(&slug);
             let _ = fs::create_dir_all(&dir);
             let stamp = local_timestamp_filename();
-            let short_tab: String = tab_id
+            let key: String = tab_id
                 .chars()
-                .filter(|c| c.is_ascii_alphanumeric())
-                .rev()
-                .take(5)
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
                 .collect();
-            let stem = format!("{stamp}_{slug}_{short_tab}");
-            OpenSessionLog {
+            let stem = format!("{stamp}_{slug}_{key}");
+            Some(OpenSessionLog {
                 seq: 0,
                 jsonl_path: dir.join(format!("{stem}.jsonl")),
                 log_path: dir.join(format!("{stem}.log")),
-            }
-        });
+            })
+        }) else {
+            return Ok(());
+        };
 
         entry.seq += 1;
         let ts = local_iso_timestamp();
-        let hms = ts.split('T').nth(1).and_then(|s| s.get(..8)).unwrap_or("00:00:00");
+        let hms = ts
+            .split('T')
+            .nth(1)
+            .and_then(|s| s.get(..8))
+            .unwrap_or("00:00:00");
 
         let json_line = json!({
             "seq": entry.seq,
@@ -187,7 +226,8 @@ impl SessionLogger {
                 .map_err(|e| format!("No se pudo eliminar el archivo .log: {e}"))?;
         }
         if jsonl_path.is_file() {
-            let _ = fs::remove_file(&jsonl_path);
+            fs::remove_file(&jsonl_path)
+                .map_err(|e| format!("No se pudo eliminar el archivo .jsonl: {e}"))?;
         }
         if let Some(parent) = path.parent() {
             let is_empty = fs::read_dir(parent)
@@ -263,6 +303,66 @@ fn resolve_vault_project_subdir(vault_conversations: &Path, project_slug: &str) 
     vault_conversations.to_path_buf()
 }
 
+fn remove_chat_logs(root: &Path, id: &str, workspace: &str) -> Result<(), String> {
+    let suffix = format!("_{id}");
+    // Older builds stored only the last five characters in reverse order.
+    let short: String = id.chars().rev().take(5).collect();
+    let tail: String = short.chars().rev().collect();
+    let legacy = format!("_{short}");
+    let scan = |dir: &Path| -> std::io::Result<Vec<fs::DirEntry>> { fs::read_dir(dir)?.collect() };
+    let mut targets = Vec::new();
+    let mut ambiguous = false;
+    let io_err = |e| format!("No se pudo revisar el historial: {e}");
+    for dir in scan(root).map_err(io_err)? {
+        if !dir.file_type().map_err(io_err)?.is_dir() {
+            continue;
+        }
+        for file in scan(&dir.path()).map_err(io_err)? {
+            if !file.file_type().map_err(io_err)?.is_file() {
+                continue;
+            }
+            let path = file.path();
+            let name = file.file_name();
+            let name = name.to_string_lossy();
+            if let Some(other) = name.strip_suffix(".state.json") {
+                ambiguous |= other != id && other.ends_with(&tail);
+                continue;
+            }
+            let Some(stem) = name
+                .strip_suffix(".log")
+                .or_else(|| name.strip_suffix(".jsonl"))
+            else {
+                continue;
+            };
+            if stem.ends_with(&suffix) {
+                targets.push((path, false));
+            } else if stem.ends_with(&legacy) && !workspace.is_empty() {
+                let data = path.with_extension("jsonl");
+                if !data.is_symlink() && data.is_file() {
+                    let raw = fs::read_to_string(data).map_err(io_err)?;
+                    let first = raw
+                        .lines()
+                        .next()
+                        .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok());
+                    if first.as_ref().and_then(|v| v["workspace"].as_str()) == Some(workspace) {
+                        targets.push((path, true));
+                    }
+                }
+            }
+        }
+    }
+    if ambiguous && targets.iter().any(|(_, old)| *old) {
+        return Err(
+            "Hay varios chats con el mismo identificador antiguo. Revisa el historial.".into(),
+        );
+    }
+    targets.sort_by_key(|(path, _)| path.extension() == Some("jsonl".as_ref()));
+    for (path, _) in targets {
+        fs::remove_file(path).map_err(|e| format!("No se pudo borrar el historial: {e}"))?;
+    }
+    Ok(())
+}
+
 fn slugify(raw: &str) -> String {
     let mut s: String = raw
         .chars()
@@ -284,13 +384,7 @@ fn slugify_title(raw: &str) -> String {
     let mut s: String = raw
         .trim()
         .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c
-            } else {
-                '_'
-            }
-        })
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
     while s.contains("__") {
         s = s.replace("__", "_");
@@ -337,7 +431,79 @@ mod tests {
 
     #[test]
     fn slugifies_vault_titles_without_spaces() {
-        assert_eq!(slugify_title("Relay Fase 2 — MCP Bus"), "Relay_Fase_2_MCP_Bus");
+        assert_eq!(
+            slugify_title("Relay Fase 2 — MCP Bus"),
+            "Relay_Fase_2_MCP_Bus"
+        );
         assert_eq!(slugify("Mi Proyecto/Test"), "mi_proyecto_test");
+    }
+
+    #[test]
+    fn legacy_logs_require_matching_workspace_and_unique_tail() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let dir = root.join("demo");
+        fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("2026-12-27_1111_demo_edcba.log");
+        let data = log.with_extension("jsonl");
+        fs::write(&log, "test").unwrap();
+        fs::write(&data, r#"{"workspace":"/demo"}"#).unwrap();
+        let id = "tab-one-abcde";
+        remove_chat_logs(&root, id, "/other/demo").unwrap();
+        let conflict = dir.join("tab-two-abcde.state.json");
+        fs::write(&conflict, "{}").unwrap();
+        assert!(remove_chat_logs(&root, id, "/demo").is_err());
+        assert!(log.exists() && data.exists());
+        fs::remove_file(conflict).unwrap();
+        remove_chat_logs(&root, id, "/demo").unwrap();
+        assert!(!log.exists() && !data.exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn delete_chat_blocks_late_writes_and_preserves_other_chats() {
+        // Run with an isolated home without changing HOME for concurrent tests.
+        if std::env::var_os("RELAY_TEST_CHAT_HOME").is_none() {
+            let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+            fs::create_dir(&home).unwrap();
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "history::tests::delete_chat_blocks_late_writes_and_preserves_other_chats",
+                ])
+                .env("HOME", &home)
+                .env("RELAY_TEST_CHAT_HOME", &home)
+                .status()
+                .unwrap();
+            fs::remove_dir_all(home).unwrap();
+            assert!(status.success());
+            return;
+        }
+        let root = SessionLogger::sessions_root();
+        assert!(root.starts_with(std::env::var_os("RELAY_TEST_CHAT_HOME").unwrap()));
+        let logger = SessionLogger::default();
+        let id = "tab-first-abcde";
+        let other = "tab-second-abcde";
+        let session = json!({"id": id, "project_id": "demo", "project_path": "/demo"});
+        logger.save_chat(session.clone()).unwrap();
+        for key in [id, other] {
+            logger
+                .log_event(key, "/demo", "prompt", "test", "test", None)
+                .unwrap();
+        }
+        assert_eq!(SessionLogger::list_sessions().len(), 2);
+        let old = root.join("demo/earlier_tab-first-abcde.jsonl");
+        fs::write(&old, "{}").unwrap();
+        logger.delete_chat("demo".into(), id.into()).unwrap();
+        logger.save_chat(session).unwrap();
+        logger
+            .log_event(id, "/demo", "prompt", "test", "late", None)
+            .unwrap();
+        assert!(!old.exists());
+        assert!(!crate::sessions::session_file("demo", id).exists());
+        let remaining = SessionLogger::list_sessions();
+        assert_eq!(remaining.len(), 1);
+        assert!(remaining[0].filename.ends_with(other));
+        assert_eq!(fs::read_dir(root.join("demo")).unwrap().count(), 2);
     }
 }

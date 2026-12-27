@@ -13,7 +13,7 @@
     onCreateProject: (path: string) => void;
     onOpenSession: (projectId: string, sessionId: string) => void;
     onRenameSession: (projectId: string, sessionId: string, title: string) => void;
-    onDeleteSession: (projectId: string, sessionId: string) => void;
+    onDeleteSession: (projectId: string, sessionId: string) => Promise<void>;
     onRemoveProject: (projectId: string) => void;
   }
 
@@ -173,9 +173,15 @@
     confirmingDeleteKey = sessionKey(projectId, sessionId);
   }
 
-  function confirmDelete(projectId: string, sessionId: string) {
+  let deleteError = $state('');
+  async function confirmDelete(projectId: string, sessionId: string) {
     confirmingDeleteKey = null;
-    onDeleteSession(projectId, sessionId);
+    deleteError = '';
+    try {
+      await onDeleteSession(projectId, sessionId);
+    } catch (error) {
+      deleteError = String(error);
+    }
   }
 </script>
 
@@ -218,6 +224,7 @@
         </button>
       </div>
     </header>
+    {#if deleteError}<p role="alert">{deleteError}</p>{/if}
 
     <div class="drawer-toolbar">
       <button type="button" class="new-chat-btn" onclick={() => onNewChat()}>
@@ -418,7 +425,7 @@
                           />
                         {:else if confirmingDeleteKey === sessionKey(project.id, session.id)}
                           <div class="confirm-bar">
-                            <span class="confirm-label">¿Borrar chat?</span>
+                            <span class="confirm-label">¿Borrar chat e historial?</span>
                             <div class="confirm-actions">
                               <button
                                 type="button"

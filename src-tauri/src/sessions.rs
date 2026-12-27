@@ -98,7 +98,7 @@ fn write_pinned(projects: &[PinnedProject]) -> Result<(), String> {
         .map_err(|e| format!("No se pudo actualizar projects.json: {e}"))
 }
 
-fn session_file(project: &str, session_id: &str) -> PathBuf {
+pub(crate) fn session_file(project: &str, session_id: &str) -> PathBuf {
     project_dir(project).join(format!(
         "{}.state.json",
         clean_component(session_id, "session")
