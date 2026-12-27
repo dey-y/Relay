@@ -63,114 +63,6 @@
     return () => clearInterval(timer);
   });
 
-  // Live token telemetry for this pane (conversation total + active running turn)
-  let tokenStats = $derived.by(() => {
-    let convIn = 0;
-    let convCached = 0;
-    let convOut = 0;
-    let convThink = 0;
-    let convTotal = 0;
-
-    let turnIn = 0;
-    let turnCached = 0;
-    let turnOut = 0;
-    let turnThink = 0;
-    let turnTotal = 0;
-    let isEstimated = false;
-
-    for (const t of slot.turns) {
-      const exactIn = t.inputTokens ?? 0;
-      const exactCached = t.cachedTokens ?? 0;
-      const exactThink = t.thinkingTokens ?? 0;
-      const exactOut = t.outputTokens ?? 0;
-      const estOut =
-        t.status === 'running' && exactOut === 0 && t.responseText.length > 0
-          ? Math.ceil(t.responseText.length / 4)
-          : exactOut;
-      const rowTotal = t.totalTokens ?? exactIn + estOut;
-
-      convIn += exactIn;
-      convCached += exactCached;
-      convOut += estOut;
-      convThink += exactThink;
-      convTotal += rowTotal;
-
-      if (t.status === 'running') {
-        turnIn = exactIn;
-        turnCached = exactCached;
-        turnOut = estOut;
-        turnThink = exactThink;
-        turnTotal = rowTotal;
-        isEstimated = exactIn === 0 && exactOut === 0 && estOut > 0;
-      }
-    }
-
-    return {
-      convIn,
-      convCached,
-      convOut,
-      convThink,
-      convTotal,
-      turnIn,
-      turnCached,
-      turnOut,
-      turnThink,
-      turnTotal,
-      isEstimated,
-    };
-  });
-
-  let headerTokenText = $derived.by(() => {
-    if (slot.isBusy) {
-      if (tokenStats.turnIn > 0 || tokenStats.turnOut > 0) {
-        if (tokenStats.isEstimated) {
-          return `~${formatTokens(tokenStats.turnOut)} out`;
-        }
-        return `↑${formatTokens(tokenStats.turnIn)} ↓${formatTokens(tokenStats.turnOut)}`;
-      }
-      if (tokenStats.convTotal > 0) {
-        return `${formatTokens(tokenStats.convTotal)} tok`;
-      }
-      return 'midiendo…';
-    }
-    if (tokenStats.convTotal > 0) {
-      return `${formatTokens(tokenStats.convTotal)} tok`;
-    }
-    return '';
-  });
-
-  let headerTokenTooltip = $derived.by(() => {
-    const lines: string[] = [];
-    if (slot.isBusy && (tokenStats.turnTotal > 0 || tokenStats.turnOut > 0)) {
-      const parts = [
-        `in ${tokenStats.turnIn.toLocaleString('es-ES')}`,
-        ...(tokenStats.turnCached > 0
-          ? [`caché ${tokenStats.turnCached.toLocaleString('es-ES')}`]
-          : []),
-        ...(tokenStats.turnThink > 0
-          ? [`thinking ${tokenStats.turnThink.toLocaleString('es-ES')}`]
-          : []),
-        `${tokenStats.isEstimated ? '~' : ''}out ${tokenStats.turnOut.toLocaleString('es-ES')}`,
-      ];
-      lines.push(`Turno en vivo: ${parts.join(' · ')}`);
-    }
-    if (tokenStats.convTotal > 0) {
-      const parts = [
-        `total ${tokenStats.convTotal.toLocaleString('es-ES')}`,
-        `in ${tokenStats.convIn.toLocaleString('es-ES')}`,
-        ...(tokenStats.convCached > 0
-          ? [`caché ${tokenStats.convCached.toLocaleString('es-ES')}`]
-          : []),
-        ...(tokenStats.convThink > 0
-          ? [`thinking ${tokenStats.convThink.toLocaleString('es-ES')}`]
-          : []),
-        `out ${tokenStats.convOut.toLocaleString('es-ES')}`,
-      ];
-      lines.push(`Conversación en panel: ${parts.join(' · ')}`);
-    }
-    return lines.join('\n') || 'Consumo de tokens en vivo';
-  });
-
   // Deduplicate model families for clean picker display
   let uniqueModels = $derived.by(() => {
     const seen = new Set<string>();
@@ -344,18 +236,6 @@
     </div>
 
     <div class="pane-meta">
-      {#if headerTokenText}
-        <span
-          class={['live-token-pill', slot.kind, { busy: slot.isBusy }]}
-          title={headerTokenTooltip}
-        >
-          {#if slot.isBusy}
-            <i class="tok-dot"></i>
-          {/if}
-          <span>{headerTokenText}</span>
-        </span>
-      {/if}
-
       <span class="cwd-badge" title={slot.cwd}>
         <span class="folder-glyph" aria-hidden="true"></span>
         <span class="cwd-text">{slot.displayCwd}</span>
@@ -1379,43 +1259,6 @@
   .turn-response :global(.md-link) {
     color: var(--primary);
     text-decoration: underline;
-  }
-
-  .live-token-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 19px;
-    padding: 0 7px;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: var(--bg);
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    color: var(--text-secondary);
-    white-space: nowrap;
-    flex-shrink: 0;
-    transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
-  }
-
-  .live-token-pill.busy.agy {
-    background: var(--primary-soft);
-    border-color: var(--primary);
-    color: var(--primary);
-  }
-
-  .live-token-pill.busy.codex {
-    background: var(--tertiary-soft);
-    border-color: var(--tertiary);
-    color: var(--tertiary);
-  }
-
-  .tok-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 999px;
-    background: currentColor;
-    animation: tok-pulse 1.2s ease-in-out infinite;
   }
 
   .turn-footer.live {
