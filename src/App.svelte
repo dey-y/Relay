@@ -40,21 +40,24 @@
   let unlisteners: (() => void)[] = [];
 
   onMount(async () => {
-    await appState.hydrateConfig();
-    await appState.loadProjects();
-
-    const [scheme, initialCwd, defaults] = await Promise.all([
+    const [, , scheme, initialCwd] = await Promise.all([
+      appState.hydrateConfig(),
+      appState.loadProjects(),
       getCaelestiaScheme(),
       getInitialCwd(),
-      getAgentDefaults(),
     ]);
     appState.initialCwd = initialCwd;
-    appState.agentDefaults = defaults;
     appState.setScheme(scheme, true);
 
     if (appState.tabs.length === 0) {
       appState.createTab('empty', initialCwd);
     }
+
+    void getAgentDefaults()
+      .then((defaults) => {
+        appState.agentDefaults = defaults;
+      })
+      .catch(() => {});
 
     void appState.refreshQuotas();
 

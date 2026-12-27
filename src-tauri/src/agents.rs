@@ -1,6 +1,6 @@
 use crate::adapters::{AgentKind, PermissionMode};
 use crate::quotas;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelChoice {
     pub id: String,
     pub label: String,
@@ -56,7 +56,8 @@ pub fn load_agent_defaults() -> AgentDefaults {
     }
 
     // Query Codex and Agy model lists in parallel to halve startup latency.
-    let agy_handle = thread::spawn(fetch_agy_models);
+    let agy_home = home.clone();
+    let agy_handle = thread::spawn(move || fetch_agy_models(&agy_home));
     let (mut codex_models, discovered_default) = fetch_codex_models(&home);
     let codex_model = configured_codex_model
         .or(discovered_default)
@@ -306,40 +307,73 @@ fn parse_codex_models_cache(raw: &str) -> Vec<ModelChoice> {
     }
 }
 
-fn fetch_agy_models() -> Vec<ModelChoice> {
-    let output = Command::new("agy").arg("models").output();
-    let Ok(out) = output else {
-        return fallback_agy_models();
-    };
-    if !out.status.success() {
-        return fallback_agy_models();
-    }
+fn fetch_agy_models(home: &std::path::Path) -> Vec<ModelChoice> {
+    let cache_path = home.join(".local/share/relay/agy_models_cache.json");
+    let cache_is_fresh = fs::metadata(&cache_path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|mtime| mtime.elapsed().ok())
+        .is_some_and(|age| age < Duration::from_secs(6 * 3600));
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut models = Vec::new();
-    for line in stdout.lines() {
-        let mut parts = line.splitn(2, '\t');
-        let Some(id) = parts.next().map(str::trim) else {
-            continue;
-        };
-        let Some(label) = parts.next().map(str::trim) else {
-            continue;
-        };
-        if id.is_empty() || label.is_empty() || id.contains(' ') {
-            continue;
+    if cache_is_fresh {
+        if let Some(cached) = read_agy_models_cache(&cache_path) {
+            return cached;
         }
-        let (clean_label, effort) = split_label_effort(label);
-        models.push(ModelChoice {
-            id: id.to_string(),
-            label: clean_label,
-            effort,
-        });
     }
 
+    let output = Command::new("agy").arg("models").output();
+    if let Ok(out) = output {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let mut models = Vec::new();
+            for line in stdout.lines() {
+                let mut parts = line.splitn(2, '\t');
+                let Some(id) = parts.next().map(str::trim) else {
+                    continue;
+                };
+                let Some(label) = parts.next().map(str::trim) else {
+                    continue;
+                };
+                if id.is_empty() || label.is_empty() || id.contains(' ') {
+                    continue;
+                }
+                let (clean_label, effort) = split_label_effort(label);
+                models.push(ModelChoice {
+                    id: id.to_string(),
+                    label: clean_label,
+                    effort,
+                });
+            }
+
+            if !models.is_empty() {
+                write_agy_models_cache(&cache_path, &models);
+                return models;
+            }
+        }
+    }
+
+    read_agy_models_cache(&cache_path).unwrap_or_else(fallback_agy_models)
+}
+
+fn read_agy_models_cache(path: &std::path::Path) -> Option<Vec<ModelChoice>> {
+    let raw = fs::read_to_string(path).ok()?;
+    let models = serde_json::from_str::<Vec<ModelChoice>>(&raw).ok()?;
     if models.is_empty() {
-        fallback_agy_models()
+        None
     } else {
-        models
+        Some(models)
+    }
+}
+
+fn write_agy_models_cache(path: &std::path::Path, models: &[ModelChoice]) {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(bytes) = serde_json::to_vec(models) {
+        let tmp = path.with_extension("json.tmp");
+        if fs::write(&tmp, bytes).is_ok() {
+            let _ = fs::rename(tmp, path);
+        }
     }
 }
 
